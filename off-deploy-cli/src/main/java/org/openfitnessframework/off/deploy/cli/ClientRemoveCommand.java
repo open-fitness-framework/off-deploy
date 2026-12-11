@@ -51,7 +51,7 @@ final class ClientRemoveCommand extends ClientFolderCommand implements Callable<
           "client remove would mark "
               + id
               + " as removed in accounts.yaml and delete its secret's hash, so it gets no new"
-              + " token (tokens it holds stay valid until they expire, at most 15 minutes) and its"
+              + " token (tokens it holds stay valid until they expire: 15 minutes from /token, up to 24 hours from token mint) and its"
               + " id can never be used again. Run it again with --yes");
       return;
     }
