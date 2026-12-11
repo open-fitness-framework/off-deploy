@@ -8,7 +8,7 @@ Next free ID: PROJ-14
 |----|---------|------|--------|--------|
 | PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
-| PROJ-3 | Health check | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
+| PROJ-3 | Health check | Platform | Done | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Token server: accounts, client-credentials endpoint, minting, JWKS, key rotation | Product | Roadmap | |
 | PROJ-5 | Deployment folder: host wrapper, `setup` and `check`, settings and secrets registry, release reference, host checks | Product | Planned | [PROJ-5-deployment-folder](PROJ-5-deployment-folder/) |
 | PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, migrations, domain mode, metrics profile, `up`/`down`/`logs`/`status` | Product | Roadmap | |
