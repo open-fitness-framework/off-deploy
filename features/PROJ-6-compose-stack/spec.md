@@ -88,7 +88,9 @@
 - **Limits:** memory limits per service as in AC-23 (about 3 GB without the OFE); `up` ready within 5 minutes with images present (AC-27).
 
 ## Technical Constraints
-- None beyond `docs/stack.md` (Caddy, one PostgreSQL instance, services configured only through their documented settings).
+- Beyond `docs/stack.md` (Caddy, one PostgreSQL instance, services configured only through their documented settings):
+- This spec replaces the decision record `PROJ-5-settings-and-secrets-are-registered` with one that adds secrets provided by the operator: they have no generator, `setup` never creates them, and they can be required only when a setting has a certain value (e.g. `s3-secret-key` when `OFC_BLOB_STORE=s3`); `check` then names the `off-deploy secret set` command. The build writes the new record and sets the old one to "replaced by <file>".
+- The wrapper passes stdin to the container (`docker run -i`, and `-t` when stdin and stdout are a terminal), so `secret set` can read a pipe and `logs --follow` stops on Ctrl-C. This stays within the record `PROJ-5-wrapper-starts-the-folders-release`: the wrapper still only starts the image.
 
 ## Open Questions
 - [ ] _none_
