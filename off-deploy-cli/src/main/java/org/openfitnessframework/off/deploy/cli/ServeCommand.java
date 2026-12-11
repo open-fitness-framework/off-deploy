@@ -6,6 +6,7 @@ import org.openfitnessframework.off.deploy.token.HealthSettings;
 import org.openfitnessframework.off.deploy.token.SettingsException;
 import org.openfitnessframework.off.deploy.token.TokenServer;
 import org.openfitnessframework.off.deploy.token.TokenServerSettings;
+import org.openfitnessframework.off.deploy.token.TokenSettings;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
@@ -15,8 +16,12 @@ import picocli.CommandLine.Option;
     mixinStandardHelpOptions = true,
     description = {
       "Runs the token server on port 8080 until the process is stopped.",
-      "Reads secrets/token-keys and accounts.yaml from the deployment folder, or the files named by"
-          + " OFF_DEPLOY_TOKEN_KEYS_FILE and OFF_DEPLOY_ACCOUNTS_FILE.",
+      "Reads secrets/token-keys, accounts.yaml and secrets/client-secrets from the deployment"
+          + " folder, or the files named by OFF_DEPLOY_TOKEN_KEYS_FILE, OFF_DEPLOY_ACCOUNTS_FILE and"
+          + " OFF_DEPLOY_CLIENT_SECRETS_FILE.",
+      "Tokens carry the issuer OFF_DEPLOY_ISSUER and the audiences OFF_DEPLOY_AUDIENCE_OFE,"
+          + " OFF_DEPLOY_AUDIENCE_OFC and OFF_DEPLOY_AUDIENCE_OVA (https URLs ending in /);"
+          + " accounts without an org belong to OFF_DEPLOY_STACK_ORG. Each is required.",
       "/health needs the token from the file named by HEALTH_TOKEN_FILE; a HEALTH_TOKEN variable"
           + " stops the start. The component jwks-published fetches OFF_DEPLOY_PUBLIC_JWKS_URL,"
           + " trusting the extra CA certificates in OFF_DEPLOY_CA_FILE."
@@ -41,7 +46,11 @@ final class ServeCommand implements Callable<Integer> {
         TokenServerSettings.of(context.environment(), dir).withPort(context.port());
     TokenServer started;
     try {
-      started = TokenServer.start(settings, HealthSettings.of(context.environment()));
+      started =
+          TokenServer.start(
+              settings,
+              TokenSettings.of(context.environment()),
+              HealthSettings.of(context.environment()));
     } catch (SettingsException e) {
       context.err().println("ERROR " + e.code() + ": " + e.getMessage() + ".");
       return ExitCode.USAGE;

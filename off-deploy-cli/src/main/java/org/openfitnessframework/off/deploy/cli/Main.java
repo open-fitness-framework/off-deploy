@@ -3,6 +3,7 @@ package org.openfitnessframework.off.deploy.cli;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.Clock;
 import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
 import org.openfitnessframework.off.deploy.token.TokenServerSettings;
 import picocli.CommandLine;
@@ -26,7 +27,8 @@ public final class Main {
             new SecureRandom(),
             TokenServerSettings.DEFAULT_PORT,
             server -> Thread.currentThread().join(),
-            FolderTools.system(System.getenv()));
+            FolderTools.system(System.getenv()),
+            Clock.systemUTC());
     System.exit(run(context, args));
   }
 
@@ -44,20 +46,11 @@ public final class Main {
             new CommandLine.IFactory() {
               @Override
               public <K> K create(Class<K> type) throws Exception {
-                if (type == ServeCommand.class) {
-                  return type.cast(new ServeCommand(context));
-                }
-                if (type == RotateCommand.class) {
-                  return type.cast(new RotateCommand(context));
-                }
-                if (type == SetupCommand.class) {
-                  return type.cast(new SetupCommand(context));
-                }
-                if (type == CheckCommand.class) {
-                  return type.cast(new CheckCommand(context));
-                }
-                if (type == WrapperCommand.class) {
-                  return type.cast(new WrapperCommand(context));
+                try {
+                  return type.cast(
+                      type.getDeclaredConstructor(CliContext.class).newInstance(context));
+                } catch (NoSuchMethodException e) {
+                  // commands without surroundings, and picocli's own classes
                 }
                 return CommandLine.defaultFactory().create(type);
               }

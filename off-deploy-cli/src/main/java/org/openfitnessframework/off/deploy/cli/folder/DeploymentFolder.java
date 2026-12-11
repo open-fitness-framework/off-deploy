@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.token.Accounts;
+import org.openfitnessframework.off.deploy.token.ClientSecrets;
 import org.openfitnessframework.off.deploy.token.TokenFileException;
 
 /** {@code setup} and {@code check} of a deployment folder. */
@@ -65,7 +66,7 @@ public final class DeploymentFolder {
     return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
   }
 
-  private static Finding releaseUnknown(Path folder) {
+  static Finding releaseUnknown(Path folder) {
     return Finding.error(
         "RELEASE_UNKNOWN",
         "the folder "
@@ -76,7 +77,7 @@ public final class DeploymentFolder {
             + Quote.path(folder));
   }
 
-  private static @Nullable EnvFile readEnv(Path file, List<Finding> findings) {
+  static @Nullable EnvFile readEnv(Path file, List<Finding> findings) {
     try {
       return EnvFile.parse(Files.readString(file, StandardCharsets.UTF_8));
     } catch (IOException e) {
@@ -260,7 +261,9 @@ public final class DeploymentFolder {
         writeNewEnv(envFile, initial, options.operator());
         report.created(ENV);
       } else if (env != null && read != null) {
-        appendMissing(envFile, env, read.missing(), initial, report);
+        Map<String, String> known = new LinkedHashMap<>(read.values());
+        known.putAll(initial);
+        appendMissing(envFile, env, read.missing(), known, report);
       }
     } catch (WriteFailure e) {
       findings.add(e.finding());
@@ -271,6 +274,10 @@ public final class DeploymentFolder {
   }
 
   private DockerHost.@Nullable SelfImage self() {
+    return self(tools);
+  }
+
+  static DockerHost.@Nullable SelfImage self(FolderTools tools) {
     try {
       return tools.docker().self();
     } catch (DockerHost.DockerException e) {
@@ -278,7 +285,7 @@ public final class DeploymentFolder {
     }
   }
 
-  private static void release(
+  static void release(
       ImageReference release, DockerHost.@Nullable SelfImage self, List<Finding> findings) {
     String expected = release.repoDigest();
     if (self != null && expected != null && self.repoDigests().contains(expected)) {
@@ -385,7 +392,18 @@ public final class DeploymentFolder {
   }
 
   private String valueFor(Setting setting, Map<String, String> initial) {
-    return initial.getOrDefault(setting.name(), setting.defaultValue());
+    String value = initial.get(setting.name());
+    if (value != null) {
+      return value;
+    }
+    Map<String, String> known = new LinkedHashMap<>();
+    for (Setting other : tools.registry().settings()) {
+      if (other.derivedDefault() == null) {
+        known.put(other.name(), other.defaultValue());
+      }
+    }
+    known.putAll(initial);
+    return setting.defaultFor(known);
   }
 
   private void writeNewEnv(
@@ -519,10 +537,44 @@ public final class DeploymentFolder {
               Quote.path(file) + " is missing. Run off-deploy setup to create it"));
       return;
     }
+    Accounts accounts;
     try {
-      Accounts.check(file);
+      accounts = Accounts.read(file);
     } catch (TokenFileException e) {
-      findings.add(Finding.error("ACCOUNTS_INVALID", e.getMessage() + ". Fix the file"));
+      List<String> problems = e.problems().isEmpty() ? List.of(e.getMessage()) : e.problems();
+      for (String problem : problems) {
+        findings.add(
+            Finding.error(
+                "ACCOUNTS_INVALID", Quote.path(file) + ": " + problem + ". Fix the file"));
+      }
+      return;
+    }
+    Path secretsFile = folder.resolve(SecretFiles.FOLDER).resolve(TokenRegistration.CLIENT_SECRETS);
+    if (!Files.isRegularFile(secretsFile, LinkOption.NOFOLLOW_LINKS)) {
+      return; // reported by the secrets check
+    }
+    ClientSecrets secrets;
+    try {
+      secrets = ClientSecrets.read(secretsFile);
+    } catch (TokenFileException e) {
+      findings.add(
+          Finding.error(
+              "CLIENT_SECRETS_INVALID",
+              e.getMessage()
+                  + ". Restore the file from a backup, or give every client listed in it a new"
+                  + " secret with off-deploy client secret"));
+      return;
+    }
+    List<String> differ = secrets.differences(accounts);
+    if (!differ.isEmpty()) {
+      findings.add(
+          Finding.error(
+              "ACCOUNTS_SECRETS_DIFFER",
+              "accounts and secrets differ for "
+                  + String.join(", ", differ)
+                  + ": every active account in accounts.yaml needs a client secret, and every"
+                  + " secret an active account. Run off-deploy client secret <id> for an account"
+                  + " without a secret, or client add or client remove --yes"));
     }
   }
 }

@@ -22,8 +22,29 @@ class MainTest {
 
   @TempDir Path folder;
 
+  private int runs;
   private final StringWriter out = new StringWriter();
   private final StringWriter err = new StringWriter();
+
+  /** The token settings the bundle gives the token server. */
+  static final Map<String, String> TOKEN_ENVIRONMENT =
+      Map.of(
+          "OFF_DEPLOY_ISSUER", "https://auth.localhost/",
+          "OFF_DEPLOY_AUDIENCE_OFE", "https://ofe.localhost/",
+          "OFF_DEPLOY_AUDIENCE_OFC", "https://ofc.localhost/",
+          "OFF_DEPLOY_AUDIENCE_OVA", "https://ova.localhost/",
+          "OFF_DEPLOY_STACK_ORG", "local");
+
+  private static Map<String, String> withTokens(Map<String, String> environment) {
+    Map<String, String> all = new java.util.HashMap<>(TOKEN_ENVIRONMENT);
+    all.putAll(environment);
+    return all;
+  }
+
+  private void accounts() throws java.io.IOException {
+    Files.writeString(folder.resolve("accounts.yaml"), "accounts: []\n");
+    Files.writeString(folder.resolve("secrets/client-secrets"), "{\"clients\":[]}\n");
+  }
 
   private CliContext context(Map<String, String> environment, CliContext.Waiter waiter) {
     SecureRandom random;
@@ -32,7 +53,7 @@ class MainTest {
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
-    random.setSeed("cli-test".getBytes(StandardCharsets.UTF_8));
+    random.setSeed(("cli-test-" + runs++).getBytes(StandardCharsets.UTF_8));
     return new CliContext(
         environment,
         new PrintWriter(out, true),
@@ -40,7 +61,8 @@ class MainTest {
         random,
         0,
         waiter,
-        org.openfitnessframework.off.deploy.cli.folder.FolderTools.system(environment));
+        org.openfitnessframework.off.deploy.cli.folder.FolderTools.system(environment),
+        java.time.Clock.systemUTC());
   }
 
   private int run(String... args) {
@@ -65,11 +87,13 @@ class MainTest {
   @Test
   void rotateCreatesAndRotatesKeys() {
     assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
-    assertThat(out.toString()).contains("is now current (1 key in");
+    assertThat(out.toString()).contains("signs from now on").contains("it is the first key in");
     assertThat(folder.resolve("secrets/token-keys")).isRegularFile();
 
     assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
-    assertThat(out.toString()).contains("(2 keys in");
+    assertThat(out.toString()).contains("Added next key").contains("signs from");
+    assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
+    assertThat(out.toString()).contains("No key added: the next key");
     assertThat(out.toString() + err.toString()).doesNotContain("\"d\"");
   }
 
@@ -100,15 +124,35 @@ class MainTest {
   }
 
   @Test
+  void serveStopsWithoutTheIssuerAndNamesIt() {
+    Map<String, String> environment = new java.util.HashMap<>(TOKEN_ENVIRONMENT);
+    environment.remove("OFF_DEPLOY_ISSUER");
+    int code =
+        Main.run(
+            context(
+                environment,
+                server -> {
+                  throw new AssertionError("not expected to serve");
+                }),
+            "token",
+            "serve",
+            "--dir",
+            folder.toString());
+
+    assertThat(code).isEqualTo(2);
+    assertThat(err.toString()).startsWith("ERROR SETTING_MISSING: OFF_DEPLOY_ISSUER is not set");
+  }
+
+  @Test
   void serveRunsTheTokenServerOnTheDeploymentFolder() throws Exception {
     assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
-    Files.writeString(folder.resolve("accounts.yaml"), "accounts: []\n");
+    accounts();
     List<Integer> statuses = new ArrayList<>();
 
     int code =
         Main.run(
             context(
-                Map.of(),
+                TOKEN_ENVIRONMENT,
                 server -> {
                   try (HttpClient client = HttpClient.newHttpClient()) {
                     for (String path : List.of("/livez", "/readyz", "/.well-known/jwks.json")) {
@@ -139,7 +183,7 @@ class MainTest {
     int code =
         Main.run(
             context(
-                Map.of(),
+                TOKEN_ENVIRONMENT,
                 server -> {
                   throw new IllegalStateException("boom");
                 }),
@@ -172,7 +216,7 @@ class MainTest {
     int code =
         Main.run(
             context(
-                Map.of("HEALTH_TOKEN", "value-from-the-environment"),
+                withTokens(Map.of("HEALTH_TOKEN", "value-from-the-environment")),
                 server -> {
                   throw new AssertionError("not expected to serve");
                 }),
@@ -194,7 +238,7 @@ class MainTest {
     int code =
         Main.run(
             context(
-                Map.of("HEALTH_TOKEN_FILE", folder.resolve("missing").toString()),
+                withTokens(Map.of("HEALTH_TOKEN_FILE", folder.resolve("missing").toString())),
                 server -> {
                   throw new AssertionError("not expected to serve");
                 }),
@@ -210,7 +254,7 @@ class MainTest {
   @Test
   void serveAnswersHealthWithTheTokenFromTheFileAndNeverLogsIt() throws Exception {
     assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
-    Files.writeString(folder.resolve("accounts.yaml"), "accounts: []\n");
+    accounts();
     Path tokenFile = Files.writeString(folder.resolve("health-token"), "cli-health-token\n");
     List<Integer> statuses = new ArrayList<>();
     List<String> bodies = new ArrayList<>();
@@ -225,10 +269,11 @@ class MainTest {
       int code =
           Main.run(
               context(
-                  Map.of(
-                      "HEALTH_TOKEN_FILE", tokenFile.toString(),
-                      "APP_VERSION", "9.8.7",
-                      "GIT_COMMIT", "abc123"),
+                  withTokens(
+                      Map.of(
+                          "HEALTH_TOKEN_FILE", tokenFile.toString(),
+                          "APP_VERSION", "9.8.7",
+                          "GIT_COMMIT", "abc123")),
                   server -> {
                     try (HttpClient client = HttpClient.newHttpClient()) {
                       for (String token : List.of("cli-health-token", "wrong-cli-token")) {
