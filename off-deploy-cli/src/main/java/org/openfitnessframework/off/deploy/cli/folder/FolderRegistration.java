@@ -1,0 +1,37 @@
+package org.openfitnessframework.off.deploy.cli.folder;
+
+import java.util.List;
+
+/**
+ * What a feature adds to the deployment folder: its settings, secrets and rules. Each feature
+ * implements this once and lists the class in {@code
+ * META-INF/services/org.openfitnessframework.off.deploy.cli.folder.FolderRegistration}; {@code
+ * setup} and {@code check} then handle them without changes of their own.
+ */
+public interface FolderRegistration {
+
+  /**
+   * The feature's settings.
+   *
+   * @return the settings, in the order they are written within their group
+   */
+  List<Setting> settings();
+
+  /**
+   * The feature's secrets.
+   *
+   * @return the secrets
+   */
+  default List<Secret> secrets() {
+    return List.of();
+  }
+
+  /**
+   * The feature's checks across settings.
+   *
+   * @return the rules
+   */
+  default List<SettingsRule> rules() {
+    return List.of();
+  }
+}

@@ -1,0 +1,528 @@
+package org.openfitnessframework.off.deploy.cli.folder;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.deploy.token.Accounts;
+import org.openfitnessframework.off.deploy.token.TokenFileException;
+
+/** {@code setup} and {@code check} of a deployment folder. */
+public final class DeploymentFolder {
+
+  /** The settings file. */
+  static final String ENV = ".env";
+
+  /** The accounts file. */
+  static final String ACCOUNTS = "accounts.yaml";
+
+  /** The git ignore file. */
+  static final String GITIGNORE = ".gitignore";
+
+  /** The image to name in messages that ask for {@code --image}. */
+  static final String IMAGE_EXAMPLE = "ghcr.io/open-fitness-framework/off-deploy:<version>";
+
+  /**
+   * The options of a run.
+   *
+   * @param folder the deployment folder, absolute
+   * @param image {@code --image}, or null
+   * @param domain {@code --domain}, or null
+   * @param strict {@code --strict}
+   * @param operator the operator's uid and gid for files outside {@code secrets/}, or null to leave
+   *     owners as they are
+   */
+  public record Options(
+      Path folder,
+      @Nullable String image,
+      @Nullable String domain,
+      boolean strict,
+      FileOwners.@Nullable Owner operator) {}
+
+  private final FolderTools tools;
+  private final SecureRandom random;
+
+  /**
+   * Creates the commands' logic.
+   *
+   * @param tools the tools
+   * @param random the source of randomness for new secrets
+   */
+  public DeploymentFolder(FolderTools tools, SecureRandom random) {
+    this.tools = tools;
+    this.random = random;
+  }
+
+  private static boolean exists(Path path) {
+    return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+  }
+
+  private static Finding releaseUnknown(Path folder) {
+    return Finding.error(
+        "RELEASE_UNKNOWN",
+        "the folder "
+            + Quote.path(folder)
+            + " has no .env that names an off-deploy release. Run off-deploy setup --image "
+            + IMAGE_EXAMPLE
+            + " --dir "
+            + Quote.path(folder));
+  }
+
+  private static @Nullable EnvFile readEnv(Path file, List<Finding> findings) {
+    try {
+      return EnvFile.parse(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      findings.add(
+          Finding.error(
+              "FOLDER_NOT_READABLE",
+              Quote.path(file)
+                  + " cannot be read as UTF-8 text. Check the file and its permissions"));
+      return null;
+    }
+  }
+
+  /**
+   * Creates a deployment folder, or adds what is missing to an existing one.
+   *
+   * @param options the options
+   * @return what was done and found
+   */
+  public Report setup(Options options) {
+    Report report = new Report("setup", options.strict());
+    List<Finding> findings = report.findings();
+    Path folder = options.folder();
+    boolean folderExists = Files.isDirectory(folder);
+    if (!folderExists) {
+      Path parent = folder.getParent();
+      if (exists(folder) || parent == null || !Files.isDirectory(parent)) {
+        findings.add(
+            Finding.error(
+                "FOLDER_NOT_FOUND",
+                Quote.path(folder)
+                    + (exists(folder)
+                        ? " is not a folder. Name a folder with --dir"
+                        : " and its parent do not exist. setup creates one folder level only;"
+                            + " create the parent first")));
+        return report;
+      }
+    }
+    Path envFile = folder.resolve(ENV);
+    boolean newFolder = !exists(envFile);
+    ImageReference release;
+    SettingsCheck.Result read = null;
+    EnvFile env = null;
+    if (newFolder) {
+      if (options.image() == null) {
+        findings.add(releaseUnknown(folder));
+        return report;
+      }
+      ImageReference image = ImageReference.parse(options.image());
+      if (image == null || image.tag() == null) {
+        findings.add(
+            Finding.error(
+                "SETTING_INVALID",
+                "--image is "
+                    + options.image()
+                    + ", but it must be an image reference with a tag, such as "
+                    + IMAGE_EXAMPLE.replace("<version>", "1.0.0")
+                    + ". Fix --image"));
+        return report;
+      }
+      release = image;
+      String domain = options.domain();
+      String broken = domain == null ? null : Names.dnsName(domain);
+      if (broken != null) {
+        findings.add(
+            Finding.error(
+                "SETTING_INVALID",
+                "--domain is " + domain + ", but it must " + broken + ". Fix --domain"));
+        return report;
+      }
+    } else {
+      if (options.image() != null) {
+        findings.add(
+            Finding.error(
+                "RELEASE_CHANGE_NOT_ALLOWED",
+                Quote.path(envFile)
+                    + " exists, and setup never changes a folder's release. Run off-deploy upgrade"
+                    + " to change it, or run setup without --image to add what is missing"));
+        return report;
+      }
+      if (options.domain() != null) {
+        findings.add(
+            Finding.error(
+                "SETTING_CHANGE_NOT_ALLOWED",
+                Quote.path(envFile)
+                    + " exists, and setup never changes a setting. Set MODE=domain and DOMAIN in"
+                    + " .env, or run setup without --domain"));
+        return report;
+      }
+      env = readEnv(envFile, findings);
+      if (env == null) {
+        return report;
+      }
+      read = SettingsCheck.read(env, tools.registry());
+      findings.addAll(read.findings());
+      if (read.hasErrors()) {
+        return report;
+      }
+      String value = read.values().getOrDefault(CoreRegistration.IMAGE, "");
+      if (value.isEmpty()) {
+        findings.add(releaseUnknown(folder));
+        return report;
+      }
+      String broken = Names.releaseImage(value);
+      ImageReference image = ImageReference.parse(value);
+      if (broken != null || image == null) {
+        findings.add(
+            Finding.error(
+                "SETTING_INVALID",
+                CoreRegistration.IMAGE + " is " + value + ", but it must " + broken + ". Fix it"));
+        return report;
+      }
+      release = image;
+    }
+
+    String folderName = folder.getFileName() == null ? "" : folder.getFileName().toString();
+    String stackName = Names.normaliseProjectName(folderName);
+    String existingStackName = read == null ? null : read.values().get(CoreRegistration.STACK_NAME);
+    if (existingStackName != null) {
+      stackName = existingStackName;
+    } else if (!stackName.equals(folderName)) {
+      report.note(
+          "STACK_NAME is "
+              + stackName
+              + ", made from the folder name "
+              + folderName
+              + " (a Compose project name has only lower-case letters, digits, '-' and '_').");
+    }
+
+    DockerHost.Engine engine = HostChecks.engine(tools, folder, findings);
+    if (engine == null) {
+      return report;
+    }
+    DockerHost.SelfImage self = self();
+    HostChecks.disk(tools, engine, self, findings);
+    HostChecks.ptrace(tools, findings);
+    if (Names.projectName(stackName) == null) {
+      HostChecks.stackName(tools, stackName, folder, findings);
+    }
+    if (!newFolder) {
+      release(release, self, findings);
+    }
+    SecretFiles.checkTypes(folder, tools.registry(), findings);
+    if (report.failed()) {
+      return report;
+    }
+    if (newFolder && release.digest() == null) {
+      try {
+        release = release.withDigest(tools.docker().pull(release));
+      } catch (DockerHost.DockerException e) {
+        findings.add(
+            e.kind() == DockerHost.DockerException.Kind.FAILED
+                ? Finding.error(
+                    "DOCKER_FAILED",
+                    "the digest of " + release + " cannot be read (" + e.getMessage() + ")")
+                : Finding.unreachable(
+                    "REGISTRY_UNREACHABLE",
+                    release
+                        + " cannot be pulled ("
+                        + e.getMessage()
+                        + "). Check the reference and the network, then run setup again"));
+        return report;
+      }
+    }
+
+    Map<String, String> initial = new LinkedHashMap<>();
+    initial.put(CoreRegistration.IMAGE, release.toString());
+    initial.put(CoreRegistration.STACK_NAME, stackName);
+    if (options.domain() != null) {
+      initial.put(HostNames.MODE, HostNames.DOMAIN_MODE);
+      initial.put(HostNames.DOMAIN, options.domain());
+    }
+    try {
+      if (!folderExists) {
+        createFolder(folder, options.operator());
+        report.created("folder " + Quote.path(folder));
+      }
+      SecretFiles.write(folder, tools, random, report);
+      writeAccounts(folder, options.operator(), report);
+      writeGitignore(folder, options.operator(), report);
+      if (newFolder) {
+        writeNewEnv(envFile, initial, options.operator());
+        report.created(ENV);
+      } else if (env != null && read != null) {
+        appendMissing(envFile, env, read.missing(), initial, report);
+      }
+    } catch (WriteFailure e) {
+      findings.add(e.finding());
+      return report;
+    }
+    report.note("Next: run off-deploy check.");
+    return report;
+  }
+
+  private DockerHost.@Nullable SelfImage self() {
+    try {
+      return tools.docker().self();
+    } catch (DockerHost.DockerException e) {
+      return null;
+    }
+  }
+
+  private static void release(
+      ImageReference release, DockerHost.@Nullable SelfImage self, List<Finding> findings) {
+    String expected = release.repoDigest();
+    if (self != null && expected != null && self.repoDigests().contains(expected)) {
+      return;
+    }
+    String running;
+    if (self == null) {
+      running = "an image Docker does not name (the command does not run in a container)";
+    } else if (self.repoDigests().isEmpty()) {
+      running = "the local image " + self.id() + " (no registry digest)";
+    } else {
+      running = String.join(", ", self.repoDigests());
+    }
+    findings.add(
+        Finding.error(
+            "RELEASE_MISMATCH",
+            "the folder names the release "
+                + release
+                + ", but this command runs from "
+                + running
+                + ". Run it through the off-deploy wrapper, which starts the folder's release, or"
+                + " change the folder's release with off-deploy upgrade"));
+  }
+
+  private void own(Path path, FileOwners.@Nullable Owner operator) throws WriteFailure {
+    if (operator == null) {
+      return;
+    }
+    try {
+      tools.owners().setOwner(path, operator);
+    } catch (IOException e) {
+      throw WriteFailure.owner(path, operator);
+    }
+  }
+
+  private void createFolder(Path folder, FileOwners.@Nullable Owner operator) throws WriteFailure {
+    try {
+      Files.createDirectory(folder);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(folder);
+    }
+    own(folder, operator);
+  }
+
+  private void writeNew(Path file, String text, FileOwners.@Nullable Owner operator)
+      throws WriteFailure {
+    try {
+      Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(file);
+    }
+    own(file, operator);
+  }
+
+  private void writeAccounts(Path folder, FileOwners.@Nullable Owner operator, Report report)
+      throws WriteFailure {
+    Path file = folder.resolve(ACCOUNTS);
+    if (exists(file)) {
+      return;
+    }
+    writeNew(
+        file,
+        """
+        # Accounts of the token server: who may get tokens for which service.
+        # Add accounts with off-deploy client add; see the operator guide.
+        accounts: []
+        """,
+        operator);
+    report.created(ACCOUNTS);
+  }
+
+  private void writeGitignore(Path folder, FileOwners.@Nullable Owner operator, Report report)
+      throws WriteFailure {
+    Path file = folder.resolve(GITIGNORE);
+    if (!exists(file)) {
+      writeNew(file, "# The secrets of this stack never go into git.\nsecrets/\n", operator);
+      report.created(GITIGNORE);
+      return;
+    }
+    String text;
+    try {
+      text = Files.readString(file, StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(file);
+    }
+    for (String line : text.split("\n", -1)) {
+      String entry = line.strip();
+      if (entry.equals("secrets/")
+          || entry.equals("secrets")
+          || entry.equals("/secrets/")
+          || entry.equals("/secrets")) {
+        return;
+      }
+    }
+    String separator = text.contains("\r\n") ? "\r\n" : "\n";
+    String appendix =
+        (text.isEmpty() || text.endsWith("\n") ? "" : separator) + "secrets/" + separator;
+    try {
+      Files.writeString(file, appendix, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(file);
+    }
+    report.added("secrets/ to " + GITIGNORE);
+  }
+
+  private String valueFor(Setting setting, Map<String, String> initial) {
+    return initial.getOrDefault(setting.name(), setting.defaultValue());
+  }
+
+  private void writeNewEnv(
+      Path file, Map<String, String> initial, FileOwners.@Nullable Owner operator)
+      throws WriteFailure {
+    List<String> lines = new ArrayList<>();
+    lines.add("# Settings of this off-deploy deployment folder, written by off-deploy setup.");
+    lines.add("# One KEY=value per line. Run off-deploy check after every change.");
+    lines.add("# Secrets are not here: they are files in secrets/, which never goes into git.");
+    addGrouped(lines, tools.registry().settings(), initial);
+    StringBuilder text = new StringBuilder();
+    for (String line : lines) {
+      text.append(line).append('\n');
+    }
+    writeNew(file, text.toString(), operator);
+  }
+
+  private void addGrouped(List<String> lines, List<Setting> settings, Map<String, String> initial) {
+    SettingsGroup group = null;
+    for (Setting setting : settings) {
+      if (!setting.group().equals(group)) {
+        group = setting.group();
+        lines.add("");
+        lines.addAll(EnvFile.heading(group));
+      } else {
+        lines.add("");
+      }
+      lines.addAll(EnvFile.block(setting, valueFor(setting, initial)));
+    }
+  }
+
+  private void appendMissing(
+      Path file, EnvFile env, List<Setting> missing, Map<String, String> initial, Report report)
+      throws WriteFailure {
+    if (missing.isEmpty()) {
+      return;
+    }
+    List<String> lines = new ArrayList<>();
+    lines.add("");
+    lines.add("# Added by off-deploy setup.");
+    addGrouped(lines, missing, initial);
+    try {
+      Files.writeString(
+          file, env.appendix(lines), StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(file);
+    }
+    for (Setting setting : missing) {
+      report.added("setting " + setting.name() + " to " + ENV);
+    }
+  }
+
+  /**
+   * Checks a deployment folder and the host; changes nothing.
+   *
+   * @param folder the deployment folder, absolute
+   * @param strict whether host warnings fail the check
+   * @return what was found
+   */
+  public Report check(Path folder, boolean strict) {
+    Report report = new Report("check", strict);
+    List<Finding> findings = report.findings();
+    if (!Files.isDirectory(folder)) {
+      findings.add(
+          Finding.error(
+              "FOLDER_NOT_FOUND",
+              "the folder "
+                  + Quote.path(folder)
+                  + " does not exist. Check --dir, or create it with off-deploy setup --image "
+                  + IMAGE_EXAMPLE));
+      return report;
+    }
+    Path envFile = folder.resolve(ENV);
+    if (!exists(envFile)) {
+      findings.add(releaseUnknown(folder));
+      return report;
+    }
+    EnvFile env = readEnv(envFile, findings);
+    if (env == null) {
+      return report;
+    }
+    SettingsCheck.Result read = SettingsCheck.read(env, tools.registry());
+    findings.addAll(SettingsCheck.validate(read, tools.registry()));
+    Map<String, String> values = read.values();
+
+    DockerHost.Engine engine = HostChecks.engine(tools, folder, findings);
+    if (engine == null) {
+      return report;
+    }
+    DockerHost.SelfImage self = self();
+    HostChecks.disk(tools, engine, self, findings);
+    HostChecks.ptrace(tools, findings);
+    String stackName = values.getOrDefault(CoreRegistration.STACK_NAME, "");
+    if (!stackName.isEmpty() && Names.projectName(stackName) == null) {
+      HostChecks.stackName(tools, stackName, folder, findings);
+    }
+    String image = values.getOrDefault(CoreRegistration.IMAGE, "");
+    ImageReference release = ImageReference.parse(image);
+    if (release != null && Names.releaseImage(image) == null) {
+      release(release, self, findings);
+    }
+    SecretFiles.check(folder, tools, findings);
+    checkAccounts(folder, findings);
+
+    Map<String, String> all = new LinkedHashMap<>();
+    for (Setting setting : tools.registry().settings()) {
+      all.put(setting.name(), values.getOrDefault(setting.name(), ""));
+    }
+    HostNames hosts = HostNames.derive(all, new ArrayList<>());
+    if (!image.isEmpty()) {
+      report.summary("release", image);
+    }
+    if (hosts != null) {
+      report.summary("mode", hosts.mode());
+    }
+    if (!stackName.isEmpty()) {
+      report.summary("stackName", stackName);
+    }
+    if (hosts != null) {
+      report.summary("hosts", hosts.hosts());
+    }
+    return report;
+  }
+
+  private static void checkAccounts(Path folder, List<Finding> findings) {
+    Path file = folder.resolve(ACCOUNTS);
+    if (!exists(file)) {
+      findings.add(
+          Finding.error(
+              "ACCOUNTS_MISSING",
+              Quote.path(file) + " is missing. Run off-deploy setup to create it"));
+      return;
+    }
+    try {
+      Accounts.check(file);
+    } catch (TokenFileException e) {
+      findings.add(Finding.error("ACCOUNTS_INVALID", e.getMessage() + ". Fix the file"));
+    }
+  }
+}

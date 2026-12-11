@@ -3,6 +3,7 @@ package org.openfitnessframework.off.deploy.cli;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
 import org.openfitnessframework.off.deploy.token.TokenServerSettings;
 import picocli.CommandLine;
 
@@ -24,7 +25,8 @@ public final class Main {
             new PrintWriter(System.err, true, StandardCharsets.UTF_8),
             new SecureRandom(),
             TokenServerSettings.DEFAULT_PORT,
-            server -> Thread.currentThread().join());
+            server -> Thread.currentThread().join(),
+            FolderTools.system(System.getenv()));
     System.exit(run(context, args));
   }
 
@@ -47,6 +49,15 @@ public final class Main {
                 }
                 if (type == RotateCommand.class) {
                   return type.cast(new RotateCommand(context));
+                }
+                if (type == SetupCommand.class) {
+                  return type.cast(new SetupCommand(context));
+                }
+                if (type == CheckCommand.class) {
+                  return type.cast(new CheckCommand(context));
+                }
+                if (type == WrapperCommand.class) {
+                  return type.cast(new WrapperCommand(context));
                 }
                 return CommandLine.defaultFactory().create(type);
               }

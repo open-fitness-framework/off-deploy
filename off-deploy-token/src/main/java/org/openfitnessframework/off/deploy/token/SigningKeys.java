@@ -35,7 +35,9 @@ import org.openfitnessframework.off.deploy.token.internal.Jwk;
  *
  * <p>The file is a JSON object with the single member {@code keys}: a list of one or two private EC
  * P-256 JWKs, each with a {@code kid}. The first key is the current one, a second one the previous
- * key kept during a rotation. Only {@link #rotate(Path, SecureRandom)} writes the file.
+ * key kept during a rotation. Only {@link #rotate(Path, SecureRandom)} writes the file; {@link
+ * #newKeyFile(SecureRandom)} gives the content of a first file for {@code off-deploy setup}, which
+ * creates the file only when it is missing.
  *
  * <p>No method, message or {@link #toString()} reveals private key material.
  */
@@ -136,6 +138,23 @@ public final class SigningKeys {
     return keys;
   }
 
+  /**
+   * The content of a new key file with one new key, for a folder that has no key file yet.
+   *
+   * @param random the source of randomness for the key
+   * @return the file content in UTF-8; it holds private key material
+   */
+  public static byte[] newKeyFile(SecureRandom random) {
+    return new SigningKeys(List.of(generate(random))).fileContent();
+  }
+
+  private byte[] fileContent() {
+    return Jwk.write(
+        new JsonObject(
+            Map.of(
+                "keys", new JsonArray(keys.stream().map(e -> (JsonValue) e.privateJwk).toList()))));
+  }
+
   private static Entry generate(SecureRandom random) {
     KeyPair pair;
     try {
@@ -155,10 +174,6 @@ public final class SigningKeys {
 
   private void write(Path file) throws TokenFileException {
     Path folder = file.toAbsolutePath().getParent();
-    JsonObject root =
-        new JsonObject(
-            Map.of(
-                "keys", new JsonArray(keys.stream().map(e -> (JsonValue) e.privateJwk).toList())));
     try {
       Files.createDirectories(
           folder,
@@ -170,7 +185,7 @@ public final class SigningKeys {
               ".tmp",
               PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
       try {
-        Files.write(temp, Jwk.write(root));
+        Files.write(temp, fileContent());
         Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
       } finally {
         Files.deleteIfExists(temp);

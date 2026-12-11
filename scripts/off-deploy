@@ -1,0 +1,121 @@
+#!/bin/sh
+# off-deploy: runs the off-deploy release that a deployment folder names.
+#
+# Install once per host:
+#   docker run --rm ghcr.io/open-fitness-framework/off-deploy:<version> wrapper > off-deploy
+#   sudo install -m 0755 off-deploy /usr/local/bin/off-deploy
+#
+# Usage: off-deploy <command> [options] [--dir <folder>]
+# The folder is --dir or the current directory. The wrapper reads OFF_DEPLOY_IMAGE from the folder's
+# .env (for `setup` in a new folder: --image) and starts exactly that image with the Docker socket and
+# the folder at the same absolute path. Everything else happens inside the image.
+set -u
+
+fail() {
+  code=$1
+  shift
+  printf '%s\n' "$*" >&2
+  exit "$code"
+}
+
+quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+command -v docker >/dev/null 2>&1 \
+  || fail 4 "ERROR DOCKER_MISSING: Docker is not installed on this host. off-deploy needs Docker Engine (https://docs.docker.com/engine/install/); install it and run the command again."
+
+# Take --dir out of the arguments (the folder is passed to the image as OFF_DEPLOY_DIR); note the
+# command and --image.
+dir=.
+image_option=
+command_name=
+count=$#
+while [ "$count" -gt 0 ]; do
+  argument=$1
+  shift
+  count=$((count - 1))
+  case $argument in
+    --dir)
+      [ "$count" -gt 0 ] || fail 2 "ERROR USAGE: --dir needs a folder. Run off-deploy <command> --dir <folder>."
+      dir=$1
+      shift
+      count=$((count - 1))
+      continue
+      ;;
+    --dir=*)
+      dir=${argument#--dir=}
+      continue
+      ;;
+    --image)
+      [ "$count" -gt 0 ] && image_option=$1
+      ;;
+    --image=*)
+      image_option=${argument#--image=}
+      ;;
+    -*) ;;
+    *)
+      [ -n "$command_name" ] || command_name=$argument
+      ;;
+  esac
+  set -- "$@" "$argument"
+done
+
+# The folder's absolute path. setup may create it (one level), so for a missing folder its parent is
+# mounted instead.
+if [ -d "$dir" ]; then
+  folder=$(cd -- "$dir" && pwd -P) || fail 2 "ERROR FOLDER_NOT_FOUND: the folder $(quote "$dir") cannot be opened. Check its permissions."
+  mount=$folder
+else
+  [ "$command_name" = setup ] \
+    || fail 2 "ERROR FOLDER_NOT_FOUND: the folder $(quote "$dir") does not exist. Check --dir, or create a deployment folder with off-deploy setup --image ghcr.io/open-fitness-framework/off-deploy:<version> --dir $(quote "$dir")."
+  parent=$(dirname -- "$dir")
+  mount=$(cd -- "$parent" 2>/dev/null && pwd -P) \
+    || fail 2 "ERROR FOLDER_NOT_FOUND: neither the folder $(quote "$dir") nor its parent exists. setup creates one folder level only; create the parent first."
+  case $mount in
+    /) folder=/$(basename -- "$dir") ;;
+    *) folder=$mount/$(basename -- "$dir") ;;
+  esac
+fi
+
+# The release: OFF_DEPLOY_IMAGE from .env (the last line that sets it, as Compose reads it).
+image=
+if [ -f "$folder/.env" ]; then
+  image=$(sed -n \
+    -e 's/\r$//' \
+    -e 's/^[[:space:]]*export[[:space:]][[:space:]]*//' \
+    -e 's/^[[:space:]]*OFF_DEPLOY_IMAGE[[:space:]]*=[[:space:]]*//p' "$folder/.env" \
+    | tail -n 1 \
+    | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
+  [ -n "$image" ] \
+    || fail 2 "ERROR RELEASE_UNKNOWN: $(quote "$folder/.env") does not name a release. Add the line OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:<version>@sha256:<digest>."
+elif [ "$command_name" = setup ] && [ -n "$image_option" ]; then
+  image=$image_option
+else
+  fail 2 "ERROR RELEASE_UNKNOWN: the folder $(quote "$folder") has no .env that names an off-deploy release. Run off-deploy setup --image ghcr.io/open-fitness-framework/off-deploy:<version> --dir $(quote "$folder")."
+fi
+
+# The Docker socket the image drives Compose through.
+socket=/var/run/docker.sock
+case ${DOCKER_HOST:-} in
+  '') ;;
+  unix://*) socket=${DOCKER_HOST#unix://} ;;
+  *) fail 2 "ERROR HOST_UNSUPPORTED: DOCKER_HOST is $DOCKER_HOST, but off-deploy needs the Docker Engine's local unix socket. Unset DOCKER_HOST or point it to unix:///path/to/docker.sock." ;;
+esac
+
+docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+  || fail 4 "ERROR DOCKER_UNREACHABLE: the Docker Engine does not answer at $socket. Start Docker, or check that your user may use it (e.g. membership in the docker group), then run the command again."
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker pull "$image" >&2 \
+    || fail 4 "ERROR REGISTRY_UNREACHABLE: the image $image cannot be pulled (Docker's message is above). Check the reference and the network, then run the command again."
+fi
+
+exec docker run --rm --user 0:0 \
+  --mount "type=bind,\"source=$socket\",target=/var/run/docker.sock" \
+  --mount "type=bind,\"source=$mount\",\"target=$mount\"" \
+  --workdir "$mount" \
+  --env "OFF_DEPLOY_DIR=$folder" \
+  --env "OFF_DEPLOY_HOST_UID=$(id -u)" \
+  --env "OFF_DEPLOY_HOST_GID=$(id -g)" \
+  "$image" "$@"
