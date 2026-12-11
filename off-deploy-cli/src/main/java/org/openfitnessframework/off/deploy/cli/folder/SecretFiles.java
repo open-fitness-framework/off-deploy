@@ -1,0 +1,244 @@
+package org.openfitnessframework.off.deploy.cli.folder;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+/** Writes and checks the registered secrets in {@code secrets/}. Never reads their content. */
+final class SecretFiles {
+
+  static final String FOLDER = "secrets";
+  static final Set<PosixFilePermission> FOLDER_MODE = PosixFilePermissions.fromString("rwx------");
+  static final FileOwners.Owner SERVICE =
+      new FileOwners.Owner(Secret.SERVICE_USER, Secret.SERVICE_USER);
+
+  private SecretFiles() {}
+
+  private static boolean exists(Path path) {
+    return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+  }
+
+  private static BasicFileAttributes attributes(Path path) throws IOException {
+    return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+  }
+
+  /** What {@code setup} must refuse before it writes: a secret or {@code secrets/} not a file. */
+  static void checkTypes(Path folder, Registry registry, List<Finding> findings) {
+    Path secrets = folder.resolve(FOLDER);
+    if (!exists(secrets)) {
+      return;
+    }
+    if (!Files.isDirectory(secrets, LinkOption.NOFOLLOW_LINKS)) {
+      findings.add(notAFolder(secrets));
+      return;
+    }
+    for (Secret secret : registry.secrets()) {
+      Path file = secrets.resolve(secret.fileName());
+      if (exists(file) && !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+        findings.add(notAFile(file));
+      }
+    }
+  }
+
+  private static Finding notAFolder(Path secrets) {
+    return Finding.error(
+        "SECRET_NOT_A_FILE",
+        Quote.path(secrets)
+            + " is not a folder (or is a symbolic link). Replace it with a folder that holds the"
+            + " secrets, then run off-deploy setup");
+  }
+
+  private static Finding notAFile(Path file) {
+    return Finding.error(
+        "SECRET_NOT_A_FILE",
+        Quote.path(file)
+            + " is a symbolic link or not a regular file, which the services do not accept."
+            + " Replace it with the file itself, or remove it and run off-deploy setup to create a"
+            + " new one");
+  }
+
+  /**
+   * Creates {@code secrets/} and every missing secret: in a temporary file with mode and owner,
+   * then renamed into place.
+   */
+  static void write(Path folder, FolderTools tools, SecureRandom random, Report report)
+      throws WriteFailure {
+    Path secrets = folder.resolve(FOLDER);
+    if (!exists(secrets)) {
+      try {
+        Files.createDirectory(secrets, PosixFilePermissions.asFileAttribute(FOLDER_MODE));
+        Files.setPosixFilePermissions(secrets, FOLDER_MODE);
+      } catch (IOException e) {
+        throw WriteFailure.notWritable(folder);
+      }
+      try {
+        tools.owners().setOwner(secrets, SERVICE);
+      } catch (IOException e) {
+        try {
+          Files.deleteIfExists(secrets);
+        } catch (IOException ignored) {
+          // the empty folder is completed by the next setup
+        }
+        throw WriteFailure.owner(secrets, SERVICE);
+      }
+      report.created(FOLDER + "/");
+    }
+    for (Secret secret : tools.registry().secrets()) {
+      Path file = secrets.resolve(secret.fileName());
+      if (exists(file)) {
+        continue;
+      }
+      writeOne(secrets, file, secret, tools, random);
+      report.created(FOLDER + "/" + secret.fileName());
+    }
+  }
+
+  private static void writeOne(
+      Path secrets, Path file, Secret secret, FolderTools tools, SecureRandom random)
+      throws WriteFailure {
+    Path temp;
+    try {
+      temp =
+          Files.createTempFile(
+              secrets,
+              "." + secret.fileName() + "-",
+              ".tmp",
+              PosixFilePermissions.asFileAttribute(Secret.PRIVATE));
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(secrets);
+    }
+    try {
+      byte[] content = secret.generator().generate(random);
+      try {
+        Files.write(temp, content);
+      } finally {
+        Arrays.fill(content, (byte) 0);
+      }
+      Files.setPosixFilePermissions(temp, secret.mode());
+      try {
+        tools.owners().setOwner(temp, new FileOwners.Owner(secret.uid(), secret.gid()));
+      } catch (IOException e) {
+        throw WriteFailure.owner(file, new FileOwners.Owner(secret.uid(), secret.gid()));
+      }
+      Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(file);
+    } finally {
+      try {
+        Files.deleteIfExists(temp);
+      } catch (IOException ignored) {
+        // a left temporary file holds no partly written secret under the secret's name
+      }
+    }
+  }
+
+  /** Checks {@code secrets/} and every registered secret: type, mode, owner, not empty. */
+  static void check(Path folder, FolderTools tools, List<Finding> findings) {
+    Path secrets = folder.resolve(FOLDER);
+    if (!exists(secrets)) {
+      findings.add(
+          Finding.error(
+              "SECRET_MISSING",
+              Quote.path(secrets)
+                  + " is missing. Run off-deploy setup to create it with every secret"));
+      return;
+    }
+    if (!Files.isDirectory(secrets, LinkOption.NOFOLLOW_LINKS)) {
+      findings.add(notAFolder(secrets));
+      return;
+    }
+    checkModeAndOwner(secrets, FOLDER_MODE, SERVICE, tools, findings);
+    for (Secret secret : tools.registry().secrets()) {
+      Path file = secrets.resolve(secret.fileName());
+      if (!exists(file)) {
+        findings.add(
+            Finding.error(
+                "SECRET_MISSING",
+                Quote.path(file)
+                    + " ("
+                    + secret.description()
+                    + ") is missing. Run off-deploy setup to create it"));
+        continue;
+      }
+      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+        findings.add(notAFile(file));
+        continue;
+      }
+      checkModeAndOwner(
+          file, secret.mode(), new FileOwners.Owner(secret.uid(), secret.gid()), tools, findings);
+      try {
+        if (attributes(file).size() == 0) {
+          findings.add(
+              Finding.error(
+                  "SECRET_EMPTY",
+                  Quote.path(file)
+                      + " is empty. Remove it (sudo rm "
+                      + Quote.path(file)
+                      + ") and run off-deploy setup to create a new one"));
+        }
+      } catch (IOException e) {
+        findings.add(unreadable(file));
+      }
+    }
+  }
+
+  private static void checkModeAndOwner(
+      Path path,
+      Set<PosixFilePermission> mode,
+      FileOwners.Owner owner,
+      FolderTools tools,
+      List<Finding> findings) {
+    try {
+      Set<PosixFilePermission> actual =
+          Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
+      if (!actual.equals(mode)) {
+        findings.add(
+            Finding.error(
+                "SECRET_MODE_WRONG",
+                Quote.path(path)
+                    + " has mode "
+                    + Modes.octal(actual)
+                    + ", but it must be "
+                    + Modes.octal(mode)
+                    + ". Run: sudo chmod "
+                    + Modes.octal(mode)
+                    + " "
+                    + Quote.path(path)));
+      }
+      FileOwners.Owner actualOwner = tools.owners().owner(path);
+      if (!actualOwner.equals(owner)) {
+        findings.add(
+            Finding.error(
+                "SECRET_OWNER_WRONG",
+                Quote.path(path)
+                    + " is owned by "
+                    + actualOwner
+                    + ", but it must be owned by "
+                    + owner
+                    + ". Run: sudo chown "
+                    + owner
+                    + " "
+                    + Quote.path(path)));
+      }
+    } catch (IOException e) {
+      findings.add(unreadable(path));
+    }
+  }
+
+  private static Finding unreadable(Path path) {
+    return Finding.error(
+        "FOLDER_NOT_READABLE",
+        "the attributes of "
+            + Quote.path(path)
+            + " cannot be read. Check the folder's permissions and run the command again");
+  }
+}

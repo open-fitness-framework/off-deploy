@@ -9,7 +9,12 @@ import picocli.CommandLine.Command;
     mixinStandardHelpOptions = true,
     versionProvider = OffDeployCommand.Version.class,
     description = "Runs the OFF reference implementation as one Docker Compose stack.",
-    subcommands = {TokenCommand.class})
+    subcommands = {
+      SetupCommand.class,
+      CheckCommand.class,
+      TokenCommand.class,
+      WrapperCommand.class
+    })
 final class OffDeployCommand implements Runnable {
 
   @CommandLine.Spec CommandLine.Model.CommandSpec spec;

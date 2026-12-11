@@ -3,6 +3,7 @@ package org.openfitnessframework.off.deploy.cli;
 import java.io.PrintWriter;
 import java.security.SecureRandom;
 import java.util.Map;
+import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
 import org.openfitnessframework.off.deploy.token.TokenServer;
 
 /**
@@ -14,6 +15,7 @@ import org.openfitnessframework.off.deploy.token.TokenServer;
  * @param random the source of randomness for new keys
  * @param port the token server's port; {@code 0} picks a free one
  * @param waiter blocks while the token server runs
+ * @param tools what setup and check use outside the folder
  */
 record CliContext(
     Map<String, String> environment,
@@ -21,7 +23,8 @@ record CliContext(
     PrintWriter err,
     SecureRandom random,
     int port,
-    Waiter waiter) {
+    Waiter waiter,
+    FolderTools tools) {
 
   /** Keeps a started token server running. */
   @FunctionalInterface

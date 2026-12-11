@@ -12,6 +12,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml .java-version LICENSE ./
 COPY off-deploy-token/ off-deploy-token/
 COPY off-deploy-cli/ off-deploy-cli/
+COPY scripts/ scripts/
 COPY off-deploy-e2e/pom.xml off-deploy-e2e/pom.xml
 # The wrapper downloads Maven with a single wget call. .mvn/wgetrc makes wget retry (Maven Central
 # rate-limits busy CI addresses with HTTP 429); on top of that the download alone (mvnw --version) is
