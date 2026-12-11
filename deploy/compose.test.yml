@@ -1,0 +1,27 @@
+# deploy/compose.test.yml: the test environment in CI (environments.test in .factory/delivery.json).
+# The freshly built image (IMAGE) with throw-away state. Everything here is a test value, no secret:
+# the signing key is generated at test time by the image itself and lives only in a temporary volume.
+# The token server is reachable at environments.test.url (http://localhost:8080).
+services:
+  # One-shot: creates the signing key in the volume, as `off-deploy token rotate` does in a deployment folder
+  keygen:
+    image: ${IMAGE}
+    command: ["token", "rotate", "--yes", "--dir", "/deployment"]
+    volumes:
+      - token-keys:/deployment/secrets
+
+  token-server:
+    image: ${IMAGE}
+    # default command of the image: token serve
+    volumes:
+      - token-keys:/deployment/secrets:ro
+      - ./test/accounts.yaml:/deployment/accounts.yaml:ro
+    ports:
+      - "8080:8080"
+    mem_limit: 256m
+    depends_on:
+      keygen:
+        condition: service_completed_successfully
+
+volumes:
+  token-keys:

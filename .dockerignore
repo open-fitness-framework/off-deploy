@@ -1,0 +1,24 @@
+# From factory-pipelines templates/dockerignore (v0.5.0), plus Maven build output
+.git
+node_modules
+.factory
+.github
+deploy
+docs
+features
+*.md
+.env*
+CODEOWNERS
+checks.yml
+cloud-init
+compose.test.yml
+compose.yml
+delivery.example.json
+delivery.yml
+dockerignore
+java-release-prepare.sh
+java-release.yml
+release.example.json
+renovate.json
+**/target/
+secrets

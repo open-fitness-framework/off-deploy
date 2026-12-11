@@ -1,0 +1,3 @@
+# accounts.yaml of the CI test environment: test values only. The accounts' fields come with the
+# token server's client-credentials feature; for now the token server checks the frame.
+accounts: []
