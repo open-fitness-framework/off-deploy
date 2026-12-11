@@ -8,7 +8,7 @@
 - PROJ-2 (CI and test environment)
 
 ## Prerequisites (human)
-- [ ] List of health components in `docs/operations.md` (section "Health") confirmed: `signing-key` (critical), `accounts` (critical), `jwks-published`
+- [x] List of health components in `docs/operations.md` (section "Health") confirmed: `signing-key` (critical), `accounts` (critical), `jwks-published`
 
 ## User Stories
 - As an operator's deployment I want to check whether the token server is ready and runs the right version so that the stack's start and upgrade can wait for it and fail clearly.
@@ -35,12 +35,15 @@
 - EC-1: A component from `health.components` does not exist in the code yet → add the check anyway, or remove the component from `health.components` with a reason in `docs/operations.md` (listed in the PR).
 - EC-2: `HEALTH_TOKEN_FILE` is not set → `/health` always answers 401, the token server still starts.
 - EC-3: Many concurrent requests to `/health` → checks do not run several times in parallel against the same component (a short cache of a few seconds is allowed).
-- EC-4: The public JWKS URL is not reachable from inside the container (e.g. in the CI test environment without a proxy) → `jwks-published` is `down` with an error, `status` is `degraded`, `/readyz` stays 200.
+- EC-4: The public JWKS URL is not set, or not reachable from inside the container (e.g. in the CI test environment without a proxy) → `jwks-published` is `down` with an error (`"not configured"` when unset), `status` is `degraded`, `/readyz` stays 200.
 
 ## Technical Requirements (optional)
 - Format and rules: Software Factory conventions, section health check.
 - Compose healthcheck in `deploy/compose.test.yml` and in the bundle's Compose file on `/livez`.
-- The URL `jwks-published` checks is the public JWKS URL from the token server's settings; it is fetched with the same HTTPS rules and CA file as the services use.
+- `jwks-published` uses two new settings of the token server: `OFF_DEPLOY_PUBLIC_JWKS_URL` (the HTTPS URL of the JWKS as served through the proxy) and `OFF_DEPLOY_CA_FILE` (optional PEM file with extra CA certificates for that fetch). Without `OFF_DEPLOY_PUBLIC_JWKS_URL`, `jwks-published` is `down` with `error: "not configured"`, so `status` is `degraded`. The CI test environment leaves it unset. The fetch follows no redirects and is limited in size and time; the component is `up` when the fetched JWKS holds the same public keys as the server's own.
+- `accounts` checks that `accounts.yaml` loads (the frame check from PROJ-2); PROJ-4 extends it to the client-secret hashes.
+- `signing-key` checks that the key file loads with at least one valid P-256 key, as `/readyz` does since PROJ-2.
+- Both new settings are added to `docs/operations.md` (section 6 or the configuration list) by this feature.
 
 ## Open Questions
 - [ ] _none_
