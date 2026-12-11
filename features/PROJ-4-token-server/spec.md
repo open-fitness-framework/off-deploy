@@ -57,7 +57,7 @@
 - [ ] AC-20: Given a leaked key, when `off-deploy token rotate --emergency --yes` runs, then a new key is current at once, every other key is removed from the key file and the JWKS, and a token signed before fails verification against the new JWKS; without `--yes` it changes nothing and says that every outstanding token will stop working.
 
 **Health, registry and safety**
-- [ ] AC-21: Given an active account without a hash in `secrets/client-secrets`, or a hash without an active account, then `/health` reports `accounts` down naming the client ids, `/readyz` answers 503, and `off-deploy check` exits 2 naming them.
+- [ ] AC-21: Given an active account without a hash in `secrets/client-secrets`, or a hash without an active account, then `/health` reports `accounts` down with the error `accounts and secrets differ` (a fixed text, as the PROJ-3 health record requires), `/readyz` answers 503, and `off-deploy check` exits 2 naming the client ids; the log names them too.
 - [ ] AC-22: Given PROJ-5's registry, then `secrets/client-secrets` (empty list of hashes, mode `0600`, owner `10001:10001`) and the setting `STACK_ORG` (default: `DOMAIN` in domain mode, `local` in local mode; same rules as an org id) are registered, so `setup` creates them in a new folder and adds them to an existing one.
 - [ ] AC-23: Given any command or request, then no client secret (except the one-time print of AC-3 and AC-5), hash, private key or token (except `token mint` on stdout and the `/token` response) appears on stdout, stderr or in the log.
 
@@ -79,7 +79,7 @@
 - **Limits:** AC-24 (20 concurrent clients, p95 ≤ 500 ms within 256 MB and 0.25 vCPU).
 
 ## Technical Constraints
-- None beyond `docs/stack.md` and the services' token contract (their `docs/operations.md`, sections 6 and 8). The signing-key file format changes (a next key and per-key times); the build updates the PROJ-2 decision record.
+- None beyond `docs/stack.md` and the services' token contract (their `docs/operations.md`, sections 6 and 8). This spec replaces the decision record `PROJ-2-token-key-file-format`, because two-phase rotation needs a next key and per-key times: the build writes a new record for the key file and sets the old one to "replaced by <file>".
 
 ## Open Questions
 - [ ] _none_
