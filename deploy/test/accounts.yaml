@@ -1,3 +1,209 @@
-# accounts.yaml of the CI test environment: test values only. The accounts' fields come with the
-# token server's client-credentials feature; for now the token server checks the frame.
-accounts: []
+# accounts.yaml of the CI test environment: test values only (PROJ-4).
+# 100 active accounts for the load test (AC-24) and one removed account. The E2E tests derive
+# each client's secret from its id at test time; secrets/client-secrets holds only their hashes.
+accounts:
+  - id: "e2e-001"
+    org: "e2e-org"
+    roles: ["ofe:submit", "ova:evaluate"]
+  - id: "e2e-002"
+    roles: ["ofc:publish"]
+    label: "E2E Publisher"
+  - id: "e2e-003"
+    roles: ["ofe:submit"]
+  - id: "e2e-004"
+    roles: ["ofe:submit"]
+  - id: "e2e-005"
+    roles: ["ofe:submit"]
+  - id: "e2e-006"
+    roles: ["ofe:submit"]
+  - id: "e2e-007"
+    roles: ["ofe:submit"]
+  - id: "e2e-008"
+    roles: ["ofe:submit"]
+  - id: "e2e-009"
+    roles: ["ofe:submit"]
+  - id: "e2e-010"
+    roles: ["ofe:submit"]
+  - id: "e2e-011"
+    roles: ["ofe:submit"]
+  - id: "e2e-012"
+    roles: ["ofe:submit"]
+  - id: "e2e-013"
+    roles: ["ofe:submit"]
+  - id: "e2e-014"
+    roles: ["ofe:submit"]
+  - id: "e2e-015"
+    roles: ["ofe:submit"]
+  - id: "e2e-016"
+    roles: ["ofe:submit"]
+  - id: "e2e-017"
+    roles: ["ofe:submit"]
+  - id: "e2e-018"
+    roles: ["ofe:submit"]
+  - id: "e2e-019"
+    roles: ["ofe:submit"]
+  - id: "e2e-020"
+    roles: ["ofe:submit"]
+  - id: "e2e-021"
+    roles: ["ofe:submit"]
+  - id: "e2e-022"
+    roles: ["ofe:submit"]
+  - id: "e2e-023"
+    roles: ["ofe:submit"]
+  - id: "e2e-024"
+    roles: ["ofe:submit"]
+  - id: "e2e-025"
+    roles: ["ofe:submit"]
+  - id: "e2e-026"
+    roles: ["ofe:submit"]
+  - id: "e2e-027"
+    roles: ["ofe:submit"]
+  - id: "e2e-028"
+    roles: ["ofe:submit"]
+  - id: "e2e-029"
+    roles: ["ofe:submit"]
+  - id: "e2e-030"
+    roles: ["ofe:submit"]
+  - id: "e2e-031"
+    roles: ["ofe:submit"]
+  - id: "e2e-032"
+    roles: ["ofe:submit"]
+  - id: "e2e-033"
+    roles: ["ofe:submit"]
+  - id: "e2e-034"
+    roles: ["ofe:submit"]
+  - id: "e2e-035"
+    roles: ["ofe:submit"]
+  - id: "e2e-036"
+    roles: ["ofe:submit"]
+  - id: "e2e-037"
+    roles: ["ofe:submit"]
+  - id: "e2e-038"
+    roles: ["ofe:submit"]
+  - id: "e2e-039"
+    roles: ["ofe:submit"]
+  - id: "e2e-040"
+    roles: ["ofe:submit"]
+  - id: "e2e-041"
+    roles: ["ofe:submit"]
+  - id: "e2e-042"
+    roles: ["ofe:submit"]
+  - id: "e2e-043"
+    roles: ["ofe:submit"]
+  - id: "e2e-044"
+    roles: ["ofe:submit"]
+  - id: "e2e-045"
+    roles: ["ofe:submit"]
+  - id: "e2e-046"
+    roles: ["ofe:submit"]
+  - id: "e2e-047"
+    roles: ["ofe:submit"]
+  - id: "e2e-048"
+    roles: ["ofe:submit"]
+  - id: "e2e-049"
+    roles: ["ofe:submit"]
+  - id: "e2e-050"
+    roles: ["ofe:submit"]
+  - id: "e2e-051"
+    roles: ["ofe:submit"]
+  - id: "e2e-052"
+    roles: ["ofe:submit"]
+  - id: "e2e-053"
+    roles: ["ofe:submit"]
+  - id: "e2e-054"
+    roles: ["ofe:submit"]
+  - id: "e2e-055"
+    roles: ["ofe:submit"]
+  - id: "e2e-056"
+    roles: ["ofe:submit"]
+  - id: "e2e-057"
+    roles: ["ofe:submit"]
+  - id: "e2e-058"
+    roles: ["ofe:submit"]
+  - id: "e2e-059"
+    roles: ["ofe:submit"]
+  - id: "e2e-060"
+    roles: ["ofe:submit"]
+  - id: "e2e-061"
+    roles: ["ofe:submit"]
+  - id: "e2e-062"
+    roles: ["ofe:submit"]
+  - id: "e2e-063"
+    roles: ["ofe:submit"]
+  - id: "e2e-064"
+    roles: ["ofe:submit"]
+  - id: "e2e-065"
+    roles: ["ofe:submit"]
+  - id: "e2e-066"
+    roles: ["ofe:submit"]
+  - id: "e2e-067"
+    roles: ["ofe:submit"]
+  - id: "e2e-068"
+    roles: ["ofe:submit"]
+  - id: "e2e-069"
+    roles: ["ofe:submit"]
+  - id: "e2e-070"
+    roles: ["ofe:submit"]
+  - id: "e2e-071"
+    roles: ["ofe:submit"]
+  - id: "e2e-072"
+    roles: ["ofe:submit"]
+  - id: "e2e-073"
+    roles: ["ofe:submit"]
+  - id: "e2e-074"
+    roles: ["ofe:submit"]
+  - id: "e2e-075"
+    roles: ["ofe:submit"]
+  - id: "e2e-076"
+    roles: ["ofe:submit"]
+  - id: "e2e-077"
+    roles: ["ofe:submit"]
+  - id: "e2e-078"
+    roles: ["ofe:submit"]
+  - id: "e2e-079"
+    roles: ["ofe:submit"]
+  - id: "e2e-080"
+    roles: ["ofe:submit"]
+  - id: "e2e-081"
+    roles: ["ofe:submit"]
+  - id: "e2e-082"
+    roles: ["ofe:submit"]
+  - id: "e2e-083"
+    roles: ["ofe:submit"]
+  - id: "e2e-084"
+    roles: ["ofe:submit"]
+  - id: "e2e-085"
+    roles: ["ofe:submit"]
+  - id: "e2e-086"
+    roles: ["ofe:submit"]
+  - id: "e2e-087"
+    roles: ["ofe:submit"]
+  - id: "e2e-088"
+    roles: ["ofe:submit"]
+  - id: "e2e-089"
+    roles: ["ofe:submit"]
+  - id: "e2e-090"
+    roles: ["ofe:submit"]
+  - id: "e2e-091"
+    roles: ["ofe:submit"]
+  - id: "e2e-092"
+    roles: ["ofe:submit"]
+  - id: "e2e-093"
+    roles: ["ofe:submit"]
+  - id: "e2e-094"
+    roles: ["ofe:submit"]
+  - id: "e2e-095"
+    roles: ["ofe:submit"]
+  - id: "e2e-096"
+    roles: ["ofe:submit"]
+  - id: "e2e-097"
+    roles: ["ofe:submit"]
+  - id: "e2e-098"
+    roles: ["ofe:submit"]
+  - id: "e2e-099"
+    roles: ["ofe:submit"]
+  - id: "e2e-100"
+    roles: ["ofe:submit"]
+  - id: "e2e-removed"
+    roles: ["ofe:submit"]
+    removed: true
