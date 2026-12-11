@@ -11,10 +11,23 @@
 # the folder at the same absolute path. Everything else happens inside the image.
 set -u
 
+json=
+for argument in "$@"; do
+  [ "$argument" = --json ] && json=1
+done
+
+# Prints "ERROR CODE: message" to stderr, or with --json one JSON document to stdout, and exits.
 fail() {
   code=$1
-  shift
-  printf '%s\n' "$*" >&2
+  line=$2
+  if [ -n "$json" ]; then
+    error=${line#ERROR }
+    escaped=$(printf '%s' "${error#*: }" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    printf '{"command":"%s","exitCode":%s,"created":[],"added":[],"notes":[],"warnings":[],"errors":[{"code":"%s","message":"%s"}]}\n' \
+      "${command_name:-}" "$code" "${error%%:*}" "$escaped"
+  else
+    printf '%s\n' "$line" >&2
+  fi
   exit "$code"
 }
 
@@ -94,6 +107,12 @@ elif [ "$command_name" = setup ] && [ -n "$image_option" ]; then
 else
   fail 2 "ERROR RELEASE_UNKNOWN: the folder $(quote "$folder") has no .env that names an off-deploy release. Run off-deploy setup --image ghcr.io/open-fitness-framework/off-deploy:<version> --dir $(quote "$folder")."
 fi
+
+case $image in
+  -* | *[[:space:]]*)
+    fail 2 "ERROR SETTING_INVALID: the release $image is not an image reference. Write OFF_DEPLOY_IMAGE (or --image) as ghcr.io/open-fitness-framework/off-deploy:<version>."
+    ;;
+esac
 
 # The Docker socket the image drives Compose through.
 socket=/var/run/docker.sock

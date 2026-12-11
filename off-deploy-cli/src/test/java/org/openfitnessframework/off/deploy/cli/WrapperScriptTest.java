@@ -176,6 +176,24 @@ class WrapperScriptTest {
         .contains("does not name a release");
   }
 
+  // AC-23: errors of the wrapper itself are one JSON document too
+  @Test
+  void wrapperErrorsFollowJson() throws Exception {
+    Run run = run(temp, "check", "--json");
+
+    assertThat(run.exitCode()).isEqualTo(2);
+    assertThat(run.err()).isEmpty();
+    tools.jackson.databind.JsonNode document =
+        tools.jackson.databind.json.JsonMapper.builder().build().readTree(run.out());
+    assertThat(document.path("command").asString()).isEqualTo("check");
+    assertThat(document.path("exitCode").asInt()).isEqualTo(2);
+    assertThat(document.path("errors").get(0).path("code").asString()).isEqualTo("RELEASE_UNKNOWN");
+    assertThat(document.path("errors").get(0).path("message").asString())
+        .startsWith("the folder '")
+        .endsWith("'.");
+    assertThat(run.out().strip().lines()).hasSize(1);
+  }
+
   // EC-7, EC-4
 
   @Test
@@ -249,6 +267,13 @@ class WrapperScriptTest {
     assertThat(tcp.err()).startsWith("ERROR HOST_UNSUPPORTED: DOCKER_HOST is tcp://10.0.0.1:2375");
 
     environment.remove("DOCKER_HOST");
+    Files.writeString(
+        folder.resolve(".env"), "OFF_DEPLOY_IMAGE=--privileged\n", StandardCharsets.UTF_8);
+    Run option = run(folder, "check");
+    assertThat(option.exitCode()).isEqualTo(2);
+    assertThat(option.err()).startsWith("ERROR SETTING_INVALID: the release --privileged");
+    assertThat(option.called("run")).isFalse();
+
     Run noValue = run(folder, "check", "--dir");
     assertThat(noValue.exitCode()).isEqualTo(2);
     assertThat(noValue.err()).startsWith("ERROR USAGE: --dir needs a folder.");
