@@ -1,0 +1,34 @@
+package org.openfitnessframework.off.deploy.cli;
+
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+
+/** The {@code off-deploy} command. */
+@Command(
+    name = "off-deploy",
+    mixinStandardHelpOptions = true,
+    versionProvider = OffDeployCommand.Version.class,
+    description = "Runs the OFF reference implementation as one Docker Compose stack.",
+    subcommands = {TokenCommand.class})
+final class OffDeployCommand implements Runnable {
+
+  @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+
+  OffDeployCommand() {
+    this.spec = CommandLine.Model.CommandSpec.create();
+  }
+
+  @Override
+  public void run() {
+    throw new CommandLine.ParameterException(spec.commandLine(), "Missing command.");
+  }
+
+  /** The version of the running JAR. */
+  static final class Version implements CommandLine.IVersionProvider {
+    @Override
+    public String[] getVersion() {
+      String version = OffDeployCommand.class.getPackage().getImplementationVersion();
+      return new String[] {"off-deploy " + (version == null ? "development" : version)};
+    }
+  }
+}
