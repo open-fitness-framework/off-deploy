@@ -12,7 +12,7 @@
 
 ## CLI (`off-deploy`)
 
-- **Commands:** `setup`, `status`, `up`, `down`, `logs`, `pack install|remove|list`, `token mint|jwks|rotate|serve`, `client add|remove|list`, `backup`, `restore`, `upgrade`, `version`. Each command works on the deployment folder given by `--dir` (default: the current directory).
+- **Commands:** `setup`, `status`, `up`, `down`, `logs`, `pack install|remove|list`, `token mint|jwks|rotate|serve`, `client add|secret|remove|list`, `backup`, `restore`, `upgrade`, `version`. Each command works on the deployment folder given by `--dir` (default: the current directory).
 - **Output:** results to stdout; diagnostics and progress to stderr, never parsed. Human-readable by default; `--json` gives one JSON document.
 - **Messages:** one line per problem: `ERROR <CODE>: <what happened>. <what to do>.`, for example `ERROR SETTING_UNKNOWN: OFC_HOSTNAME is not a setting (did you mean OFC_HOST?). Fix the name in .env.` Codes are `UPPER_SNAKE_CASE`, in one documented enum.
 - **Exit codes:**
@@ -22,7 +22,7 @@
   - `3` internal error;
   - `4` a dependency is unreachable (Docker, the registry, GitHub Releases).
 - **No interactive prompts.** Destructive steps (`restore`, `pack remove`, `token rotate`, `client remove`) refuse without `--yes` and say what they would do.
-- **Secrets in output:** only `client add` prints a client secret, once, and says it cannot be shown again. Tokens printed by `token mint` go to stdout only, never to logs.
+- **Secrets in output:** only `client add` and `client secret` print a client secret, once each, and say it cannot be shown again. Tokens printed by `token mint` go to stdout only, never to logs.
 
 ## Deployment folder and settings
 

@@ -1,6 +1,6 @@
 # PROJ-2: The token signing keys are one JSON file of private P-256 JWKs
 
-**Status:** in force
+**Status:** replaced by [PROJ-4-token-keys-with-signing-times.md](PROJ-4-token-keys-with-signing-times.md)
 **Date:** 2026-12-11
 **Source:** [features/PROJ-2-ci-test/design.md](../../features/PROJ-2-ci-test/design.md), Decision Log
 

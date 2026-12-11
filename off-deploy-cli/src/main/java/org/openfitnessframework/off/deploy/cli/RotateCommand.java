@@ -92,7 +92,10 @@ final class RotateCommand extends FolderCommand implements Callable<Integer> {
 
   private void rotate(FolderAccess access, Path file, Instant now) {
     if (emergency || !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-      SigningKeys keys = SigningKeys.first(now, context.random());
+      SigningKeys keys =
+          emergency
+              ? SigningKeys.emergency(now, context.random())
+              : SigningKeys.first(now, context.random());
       if (write(access, file, keys.content())) {
         SigningKeys.Key key = keys.signingKey(now);
         context
