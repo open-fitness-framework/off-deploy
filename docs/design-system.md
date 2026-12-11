@@ -30,6 +30,7 @@
 - **Settings file:** one `KEY=value` per line, grouped under comment headings (Identity, Hosts and TLS, Operator details, Resources, Backup). Every line has a comment above it saying what it does, its default and an example. Names are `UPPER_SNAKE_CASE` without a service prefix where they are off-deploy's own (`MODE`, `OFE_HOST`, `BACKUP_TARGET`); sizes in bytes or with `M`/`G` suffixes, durations in ISO 8601, as in the OFE.
 - **Release reference:** one line, `OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:X.Y.Z@sha256:…`, the only thing `upgrade` changes.
 - **YAML files:** small and flat; unknown keys are errors.
+- **Accounts:** account ids and org ids never change and are never reused, because the services keep them and an org owns its OFC entries. `client remove` leaves the account in `accounts.yaml` marked `removed: true` with its org, so the id and an org named only by removed accounts stay reserved; never delete such an entry.
 
 ## Token server API
 
