@@ -1,0 +1,3 @@
+# accounts.yaml of the broken token server in the CI test environment (PROJ-3): it does not parse on
+# purpose, so the health component "accounts" is down there.
+accounts: [
