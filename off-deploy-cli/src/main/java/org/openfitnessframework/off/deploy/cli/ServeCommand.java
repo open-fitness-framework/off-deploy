@@ -2,6 +2,8 @@ package org.openfitnessframework.off.deploy.cli;
 
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
+import org.openfitnessframework.off.deploy.token.HealthSettings;
+import org.openfitnessframework.off.deploy.token.SettingsException;
 import org.openfitnessframework.off.deploy.token.TokenServer;
 import org.openfitnessframework.off.deploy.token.TokenServerSettings;
 import picocli.CommandLine.Command;
@@ -14,7 +16,10 @@ import picocli.CommandLine.Option;
     description = {
       "Runs the token server on port 8080 until the process is stopped.",
       "Reads secrets/token-keys and accounts.yaml from the deployment folder, or the files named by"
-          + " OFF_DEPLOY_TOKEN_KEYS_FILE and OFF_DEPLOY_ACCOUNTS_FILE."
+          + " OFF_DEPLOY_TOKEN_KEYS_FILE and OFF_DEPLOY_ACCOUNTS_FILE.",
+      "/health needs the token from the file named by HEALTH_TOKEN_FILE; a HEALTH_TOKEN variable"
+          + " stops the start. The component jwks-published fetches OFF_DEPLOY_PUBLIC_JWKS_URL,"
+          + " trusting the extra CA certificates in OFF_DEPLOY_CA_FILE."
     })
 final class ServeCommand implements Callable<Integer> {
 
@@ -34,7 +39,14 @@ final class ServeCommand implements Callable<Integer> {
   public Integer call() throws InterruptedException {
     TokenServerSettings settings =
         TokenServerSettings.of(context.environment(), dir).withPort(context.port());
-    try (TokenServer server = TokenServer.start(settings)) {
+    TokenServer started;
+    try {
+      started = TokenServer.start(settings, HealthSettings.of(context.environment()));
+    } catch (SettingsException e) {
+      context.err().println("ERROR " + e.code() + ": " + e.getMessage() + ".");
+      return ExitCode.USAGE;
+    }
+    try (TokenServer server = started) {
       context.waiter().await(server);
     }
     return ExitCode.OK;

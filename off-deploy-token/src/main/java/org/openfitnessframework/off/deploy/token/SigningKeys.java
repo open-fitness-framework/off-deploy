@@ -199,6 +199,20 @@ public final class SigningKeys {
   }
 
   /**
+   * The RFC 7638 thumbprints of all public keys, computed from the keys (not taken from {@code
+   * kid}).
+   *
+   * @return the thumbprints
+   */
+  public Set<String> thumbprints() {
+    Set<String> result = new HashSet<>();
+    for (Entry entry : keys) {
+      result.add(Jwk.thumbprint(entry.publicKey.x(), entry.publicKey.y()));
+    }
+    return Set.copyOf(result);
+  }
+
+  /**
    * The public JWKS of all keys, current key first, as JSON text.
    *
    * @return the JWKS in UTF-8, without private members
