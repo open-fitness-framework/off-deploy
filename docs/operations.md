@@ -10,7 +10,7 @@
 
 | Environment | Host | Domain | Port (127.0.0.1) | Trigger | Data |
 |---|---|---|---|---|---|
-| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`: the token server of the built image; its signing key is generated at test time by the image (`token rotate`) into a throw-away volume, `accounts.yaml` is the test file `deploy/test/accounts.yaml` |
+| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`: the token server of the built image; its signing key is generated at test time by the image (`token rotate`) into a throw-away volume, `accounts.yaml` is the test file `deploy/test/accounts.yaml`, the health token the test value in `deploy/test/health-token`; a second token server on port 8081 reads `deploy/test/accounts-broken.yaml`, which does not parse, so the E2E tests see a failed critical component (PROJ-3) |
 
 Staging, production, hosts, domains and ports belong to each operator's deployment. `environments` in `.factory/delivery.json` keeps only `test`. A hosted demo stack, if one comes, gets its own deployment repository.
 
@@ -56,13 +56,21 @@ Server provisioning: none in this project (`provisioning` is left out of `.facto
 
 ## 4. Health
 
-Endpoints of the token server: `/livez`, `/readyz`, `/health` (only with `Authorization: Bearer <token from HEALTH_TOKEN_FILE>`).
+Endpoints of the token server (PROJ-3):
 
-| Component | Critical | What is checked |
-|---|---|---|
-| `signing-key` | yes | the current signing key loads and its public key is in the JWKS the server publishes |
-| `accounts` | yes | `accounts.yaml` and the client-secret hashes parse and agree with each other |
-| `jwks-published` | no | the JWKS served through the proxy at the public issuer URL is the same as the server's own |
+- `/livez`: 200 while the process runs. The Compose healthcheck of the token server (bundle and test environment) uses it.
+- `/readyz`: 200 when `signing-key` and `accounts` are up, otherwise 503; the body is only `ready` or `not ready`.
+- `/health`: only with `Authorization: Bearer <token from HEALTH_TOKEN_FILE>`, otherwise 401 without details. JSON with `status` (`up`, `degraded` when only `jwks-published` is down, `down` with HTTP 503 when a critical component is down), `version` and `commit` (`APP_VERSION`, `GIT_COMMIT` of the image) and `checks`: per component `status` (`up`/`down`), `critical`, and `latencyMs` or `error`. The format is the one of OFE, OFC and OVA ([decision](decisions/PROJ-3-health-response-as-the-off-services.md)).
+- Every component gets 3 s; one that does not answer is `down` with `error: "timeout"`, and the endpoint answers within about 3 s. Results are reused for 2 s, and concurrent requests share a running check.
+- Without `HEALTH_TOKEN_FILE` the token server starts and `/health` always answers 401. A named file that is missing, unreadable or empty stops the start (`HEALTH_TOKEN_FILE_INVALID`); a `HEALTH_TOKEN` variable stops it too (`HEALTH_TOKEN_IN_ENVIRONMENT`).
+
+| Component | Critical | What is checked | Errors |
+|---|---|---|---|
+| `signing-key` | yes | the signing-key file loads with at least one valid P-256 key (the JWKS is derived from the same file) | `key not loadable` |
+| `accounts` | yes | `accounts.yaml` loads (its frame, from PROJ-2); PROJ-4 adds the client-secret hashes and their agreement with the accounts | `accounts not loadable` |
+| `jwks-published` | no | the JWKS fetched from `OFF_DEPLOY_PUBLIC_JWKS_URL` (HTTPS through the proxy, no redirects, at most 64 KiB, 2.5 s) holds exactly the public keys of the signing-key file | `not configured`, `timeout`, `connection failed`, `tls failed`, `status <code>`, `too large`, `not a JWKS`, `keys differ`, `ca file not loadable`, `own keys not loadable` |
+
+A change of a component between up and down is logged once, with the file problem for `signing-key` and `accounts`; the log never holds the health token, key material or the request's `Authorization` header.
 
 `off-deploy status` calls the `/health` of every service of the stack and of the token server and prints one line per component.
 
@@ -99,6 +107,16 @@ No Infisical project here: each operator's deployment provides the values. `off-
 | `OFF_DEPLOY_CLIENT_SECRETS_FILE` | hashes of the client secrets |
 
 Not a secret, but read the same way: `OFF_DEPLOY_ACCOUNTS_FILE` names `accounts.yaml` when it is not in the deployment folder (the image's working directory `/deployment`).
+
+Settings of the token server's health check (PROJ-3), not secrets:
+
+| Name | Purpose |
+|---|---|
+| `OFF_DEPLOY_PUBLIC_JWKS_URL` | the HTTPS URL of the token server's JWKS as served through the proxy, e.g. `https://auth.example.org/.well-known/jwks.json`; checked by `jwks-published`. Unset: `jwks-published` is down with `not configured` and `/health` is `degraded`. Another scheme than `https` stops the start (`SETTING_INVALID`) |
+| `OFF_DEPLOY_CA_FILE` | optional PEM file with extra CA certificates trusted for that fetch, in addition to the JDK's (e.g. Caddy's internal CA in local mode) |
+| `APP_VERSION`, `GIT_COMMIT` | set by the image; reported by `/health` |
+
+The convention's `HEALTH_TOKEN` variable is never read: the token comes only from the file named by `HEALTH_TOKEN_FILE`, as in the OFF services.
 
 The secrets of the stack's services (OFE signing key, health tokens, database passwords, the OFE's OFC token) are listed in the services' own `docs/operations.md`, section 6; the bundle generates and mounts them the same way.
 
