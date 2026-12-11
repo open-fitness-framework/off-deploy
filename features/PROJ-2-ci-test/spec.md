@@ -8,8 +8,8 @@
 - PROJ-1 (Conventions check)
 
 ## Prerequisites (human)
-- [ ] GitHub Actions is allowed in the repo, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
-- [ ] GitHub Packages (GHCR) is not blocked for the repo or organization
+- [x] GitHub Actions is allowed in the repo, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
+- [x] GitHub Packages (GHCR) is not blocked for the repo or organization
 
 ## User Stories
 - As the project owner I want every pull request to run checks, the image build and E2E tests against exactly the built image automatically so that I only merge tested changes.
@@ -38,7 +38,7 @@
 - EC-3: A check is red → CI shows every check with its result in the summary, not just the first red one.
 
 ## Technical Requirements (optional)
-- Caller workflow from `factory-pipelines/templates/delivery.yml` at version v0.4.2: enable the triggers `pull_request` and `push` (branch `main`), change nothing else apart from `java_versions: "21 25"`.
+- Caller workflow from `factory-pipelines/templates/delivery.yml` at the version the caller workflow already pins (v0.5.0): enable the triggers `pull_request` and `push` (branch `main`), change nothing else apart from `java_versions: "21 25"`.
 - `deploy/compose.test.yml` from `factory-pipelines/templates/compose.test.yml`, `.dockerignore` from `templates/dockerignore`. In the test environment the token server is reachable at `environments.test.url` (`http://localhost:8080`).
 - The image already contains what later features need to be the release image (the CLI's runnable JAR, the Docker CLI with the Compose plugin), so its layout is fixed early; the bundle may still be empty.
 

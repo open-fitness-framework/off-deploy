@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/delivery.schema.json",
+  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.5.0/schema/delivery.schema.json",
   "project": "off-deploy",
   "tier": "compose",
   "image": { "dockerfile": "Dockerfile", "platforms": ["linux/amd64"], "scan": true },
