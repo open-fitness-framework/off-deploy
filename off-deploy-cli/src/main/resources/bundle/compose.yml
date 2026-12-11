@@ -1,0 +1,23 @@
+# The Compose file of the stack. The CLI runs it with the deployment folder as the project directory,
+# so relative paths name files in the deployment folder. PROJ-3 adds the token server with its
+# healthcheck; PROJ-6 adds the proxy and the services around it, and the secrets the stack needs.
+services:
+  token-server:
+    image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
+    # default command of the image: token serve
+    restart: unless-stopped
+    volumes:
+      - ./accounts.yaml:/deployment/accounts.yaml:ro
+      - ./secrets:/deployment/secrets:ro
+    # Reached only through the stack's proxy; no host port (docs/operations.md, section 2).
+    expose:
+      - "8080"
+    mem_limit: 256m
+    cpus: 0.25
+    healthcheck:
+      # Liveness only (PROJ-3). The image has no curl; bash sends one HTTP request through /dev/tcp.
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /livez HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
