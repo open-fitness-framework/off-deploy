@@ -5,7 +5,7 @@
   "checks": {
     "format": "./mvnw -B -q spotless:check",
     "verify": "./mvnw -B verify",
-    "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/delivery.schema.json .factory/delivery.json",
+    "delivery-config": "check-jsonschema --schemafile https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.5.0/schema/delivery.schema.json .factory/delivery.json",
     "workflows": "actionlint"
   }
 }
