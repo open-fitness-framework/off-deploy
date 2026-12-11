@@ -7,7 +7,7 @@ Next free ID: PROJ-14
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
 | PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
-| PROJ-2 | CI and test environment | Platform | Planned | [PROJ-2-ci-test](PROJ-2-ci-test/) |
+| PROJ-2 | CI and test environment | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Token server: accounts, client-credentials endpoint, minting, JWKS, key rotation | Product | Roadmap | |
 | PROJ-5 | Deployment folder: `setup` and `status`, settings file, release reference, secrets with correct modes, host checks | Product | Roadmap | |
