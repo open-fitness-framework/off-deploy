@@ -7,7 +7,9 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,7 +91,9 @@ public final class HealthChecks implements AutoCloseable {
     }
   }
 
+  /** The state of one component; guarded by {@code lock}, never held while logging or waiting. */
   private static final class Slot {
+    final ReentrantLock lock = new ReentrantLock();
     @Nullable CompletableFuture<Check> running;
     @Nullable Check last;
     long lastAt;
@@ -147,18 +151,28 @@ public final class HealthChecks implements AutoCloseable {
       throw new IllegalStateException("unknown component " + component.name());
     }
     CompletableFuture<Check> running;
-    synchronized (slot) {
+    boolean start = false;
+    slot.lock.lock();
+    try {
       Check last = slot.last;
       if (last != null && System.nanoTime() - slot.lastAt < cacheNanos) {
         return CompletableFuture.completedFuture(last);
       }
       running = slot.running;
-      // a probe that finished while it was being registered has already stored its result
-      if (running == null || running.isDone()) {
-        running =
-            CompletableFuture.supplyAsync(() -> probe(component), executor)
-                .whenComplete((check, failure) -> store(component, slot, check));
+      if (running == null) {
+        running = new CompletableFuture<>();
         slot.running = running;
+        start = true;
+      }
+    } finally {
+      slot.lock.unlock();
+    }
+    if (start) {
+      CompletableFuture<Check> promise = running;
+      try {
+        executor.execute(() -> promise.complete(probe(component, slot)));
+      } catch (RejectedExecutionException e) {
+        // closed: the request gets the timeout result
       }
     }
     return running
@@ -169,7 +183,7 @@ public final class HealthChecks implements AutoCloseable {
             TimeUnit.NANOSECONDS);
   }
 
-  private Check probe(HealthComponent component) {
+  private Check probe(HealthComponent component, Slot slot) {
     long start = System.nanoTime();
     HealthComponent.Outcome outcome;
     try {
@@ -178,48 +192,29 @@ public final class HealthChecks implements AutoCloseable {
       outcome = HealthComponent.Outcome.down(CHECK_FAILED_ERROR, e.getClass().getSimpleName());
     }
     long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-    if (!outcome.up()) {
-      logChange(component, outcome);
-    }
-    return new Check(component.critical(), outcome.up(), latencyMs, outcome.error());
-  }
-
-  private void logChange(HealthComponent component, HealthComponent.Outcome outcome) {
-    Slot slot = slots.get(component.name());
-    if (slot == null) {
-      return;
-    }
-    synchronized (slot) {
-      if (Boolean.FALSE.equals(slot.wasUp)) {
-        return;
-      }
-      slot.wasUp = false;
-    }
-    String detail = outcome.detail();
-    LOG.warn(
-        "health component {} is down: {}{}",
-        component.name(),
-        outcome.error(),
-        detail == null ? "" : " (" + detail + ")");
-  }
-
-  private static void store(HealthComponent component, Slot slot, @Nullable Check check) {
-    boolean cameBack;
-    synchronized (slot) {
-      slot.running = null;
-      if (check == null) {
-        return;
-      }
+    Check check = new Check(component.critical(), outcome.up(), latencyMs, outcome.error());
+    Boolean before;
+    slot.lock.lock();
+    try {
+      before = slot.wasUp;
+      slot.wasUp = outcome.up();
       slot.last = check;
       slot.lastAt = System.nanoTime();
-      cameBack = check.up() && Boolean.FALSE.equals(slot.wasUp);
-      if (check.up()) {
-        slot.wasUp = true;
-      }
+      slot.running = null;
+    } finally {
+      slot.lock.unlock();
     }
-    if (cameBack) {
+    if (!outcome.up() && !Boolean.FALSE.equals(before)) {
+      String detail = outcome.detail();
+      LOG.warn(
+          "health component {} is down: {}{}",
+          component.name(),
+          outcome.error(),
+          detail == null ? "" : " (" + detail + ")");
+    } else if (outcome.up() && Boolean.FALSE.equals(before)) {
       LOG.info("health component {} is up again", component.name());
     }
+    return check;
   }
 
   /** Stops running probes. */
