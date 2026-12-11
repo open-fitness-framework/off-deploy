@@ -44,7 +44,8 @@ class FolderCommandsTest {
             server -> {
               throw new AssertionError("not expected to serve");
             },
-            TestTools.of(Registry.load(), docker, owners, () -> OptionalInt.of(0)));
+            TestTools.of(Registry.load(), docker, owners, () -> OptionalInt.of(0)),
+            java.time.Clock.systemUTC());
     return Main.run(context, args);
   }
 
@@ -75,7 +76,7 @@ class FolderCommandsTest {
     JsonNode setup = JsonMapper.builder().build().readTree(out.toString());
     assertThat(setup.path("command").asString()).isEqualTo("setup");
     assertThat(setup.path("exitCode").asInt()).isZero();
-    assertThat(setup.path("created").size()).isEqualTo(7);
+    assertThat(setup.path("created").size()).isEqualTo(8);
     assertThat(setup.path("errors").size()).isZero();
     assertThat(owners.owner(folder.resolve(".env"))).isEqualTo(new FileOwners.Owner(1000, 1000));
     String token =

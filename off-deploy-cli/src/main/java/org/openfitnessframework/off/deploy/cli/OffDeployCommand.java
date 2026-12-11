@@ -13,6 +13,7 @@ import picocli.CommandLine.Command;
       SetupCommand.class,
       CheckCommand.class,
       TokenCommand.class,
+      ClientCommand.class,
       WrapperCommand.class
     })
 final class OffDeployCommand implements Runnable {

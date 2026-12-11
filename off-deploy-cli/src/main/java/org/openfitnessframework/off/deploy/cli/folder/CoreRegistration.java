@@ -109,7 +109,10 @@ public final class CoreRegistration implements FolderRegistration {
   @Override
   public List<Secret> secrets() {
     return List.of(
-        Secret.forServices(TOKEN_KEYS, "the token server's signing keys", SigningKeys::newKeyFile),
+        Secret.forServices(
+            TOKEN_KEYS,
+            "the token server's signing keys",
+            random -> SigningKeys.newKeyFile(random, java.time.Instant.now())),
         Secret.forServices(
             HEALTH_TOKEN, "the token for the token server's /health", CoreRegistration::token));
   }
