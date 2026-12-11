@@ -16,8 +16,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.token.internal.HealthChecks;
 import org.openfitnessframework.off.deploy.token.internal.HealthComponent;
@@ -64,6 +66,10 @@ public final class TokenServer implements AutoCloseable {
   private static final String REQUEST_ID = "requestId";
   private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,128}");
   private static final String FORM = "application/x-www-form-urlencoded";
+  // Platform threads for Jetty's selector, acceptor and housekeeping; requests run on virtual
+  // threads
+  private static final int MAX_PLATFORM_THREADS = 16;
+  private static final int MIN_PLATFORM_THREADS = 2;
   private static final String INVALID_CLIENT =
       "{\"error\":\"invalid_client\",\"error_description\":\"Client authentication failed.\"}";
 
@@ -120,6 +126,7 @@ public final class TokenServer implements AutoCloseable {
           config.startup.showJavalinBanner = false;
           config.startup.showOldJavalinVersionWarning = false;
           config.concurrency.useVirtualThreads = true;
+          config.jetty.threadPool = threadPool();
           config.routes.before(TokenServer::requestId);
           config.routes.get("/livez", ctx -> ctx.contentType(TEXT).result("ok"));
           config.routes.get("/readyz", this::readyz);
@@ -329,6 +336,18 @@ public final class TokenServer implements AutoCloseable {
       LOG.warn("JWKS not available: {}", e.getMessage());
       ctx.status(503).contentType(PROBLEM).result(UNAVAILABLE);
     }
+  }
+
+  /**
+   * Jetty's selector and acceptor run on platform threads, the requests on virtual threads. With an
+   * all-virtual pool the selector blocks in epoll on a virtual thread, which pins its carrier; with
+   * one CPU (the limit of 0.25 vCPU gives the JVM one) the server then stops answering.
+   */
+  private static QueuedThreadPool threadPool() {
+    QueuedThreadPool pool = new QueuedThreadPool(MAX_PLATFORM_THREADS, MIN_PLATFORM_THREADS);
+    pool.setName("token-server");
+    pool.setVirtualThreadsExecutor(Executors.newVirtualThreadPerTaskExecutor());
+    return pool;
   }
 
   private static void requestId(Context ctx) {
