@@ -31,6 +31,7 @@
   <modules>
     <module>off-deploy-token</module>
     <module>off-deploy-cli</module>
+    <module>off-deploy-e2e</module>
   </modules>
 
   <scm>
