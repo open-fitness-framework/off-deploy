@@ -38,8 +38,8 @@ class HealthEndpointTest {
   @BeforeEach
   void files() throws Exception {
     settings = TokenServerSettings.of(Map.of(), folder).withPort(0);
-    SigningKeys.rotate(settings.keysFile(), TestFiles.seededRandom("health"));
-    Files.writeString(settings.accountsFile(), "accounts: []\n");
+    TestFiles.rotate(settings.keysFile(), TestFiles.seededRandom("health"));
+    TestFiles.emptyAccounts(settings);
     tokenFile = Files.writeString(folder.resolve("health-token"), TOKEN + "\n");
   }
 
@@ -56,14 +56,16 @@ class HealthEndpointTest {
   }
 
   private TokenServer start(HealthSettings health) throws SettingsException {
-    TokenServer server = TokenServer.start(settings, health);
+    TokenServer server = TokenServer.start(settings, TestFiles.TOKENS, health);
     servers.add(server);
     return server;
   }
 
   private TokenServer start(HealthSettings health, List<HealthComponent> components)
       throws SettingsException {
-    TokenServer server = TokenServer.start(settings, health, components);
+    TokenServer server =
+        TokenServer.start(
+            settings, TestFiles.TOKENS, health, components, java.time.Clock.systemUTC());
     servers.add(server);
     return server;
   }
