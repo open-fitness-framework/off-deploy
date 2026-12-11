@@ -9,7 +9,7 @@
     "workflows": "actionlint",
     "dockerfile": "hadolint --failure-threshold error Dockerfile",
     "compose-test": "IMAGE=check docker compose -f deploy/compose.test.yml config -q",
-    "compose-bundle": "OFF_DEPLOY_IMAGE=check docker compose -f off-deploy-cli/src/main/resources/bundle/compose.yml config -q",
+    "compose-bundle": "OFF_DEPLOY_IMAGE=check OFF_DEPLOY_ISSUER=https://auth.localhost/ OFF_DEPLOY_AUDIENCE_OFE=https://ofe.localhost/ OFF_DEPLOY_AUDIENCE_OFC=https://ofc.localhost/ OFF_DEPLOY_AUDIENCE_OVA=https://ova.localhost/ STACK_ORG=local docker compose -f off-deploy-cli/src/main/resources/bundle/compose.yml config -q",
     "wrapper": "shellcheck scripts/off-deploy"
   },
   "e2e": "./mvnw -B -pl off-deploy-e2e verify"

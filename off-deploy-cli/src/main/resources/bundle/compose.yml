@@ -6,6 +6,15 @@ services:
     image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
     # default command of the image: token serve
     restart: unless-stopped
+    environment:
+      # Issuer and audiences: the public base URLs of the token server and the services, derived
+      # by the CLI from the host names in .env and passed when it runs Compose (PROJ-4, AC-14).
+      OFF_DEPLOY_ISSUER: ${OFF_DEPLOY_ISSUER:?the CLI passes the issuer derived from the host names}
+      OFF_DEPLOY_AUDIENCE_OFE: ${OFF_DEPLOY_AUDIENCE_OFE:?the CLI passes the OFE's audience}
+      OFF_DEPLOY_AUDIENCE_OFC: ${OFF_DEPLOY_AUDIENCE_OFC:?the CLI passes the OFC's audience}
+      OFF_DEPLOY_AUDIENCE_OVA: ${OFF_DEPLOY_AUDIENCE_OVA:?the CLI passes the OVA's audience}
+      # Accounts without an org belong to this organisation (STACK_ORG in .env)
+      OFF_DEPLOY_STACK_ORG: ${STACK_ORG:?STACK_ORG names the stack's organisation in .env}
     volumes:
       - ./accounts.yaml:/deployment/accounts.yaml:ro
       - ./secrets:/deployment/secrets:ro
