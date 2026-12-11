@@ -32,9 +32,9 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  cli["off-deploy-cli (planned)"] --> token["off-deploy-token (planned)"]
+  cli["off-deploy-cli"] --> token["off-deploy-token"]
   cli --> bundle["Compose bundle (planned)"]
-  e2e["off-deploy-e2e (tests, planned)"] -.-> cli
+  e2e["off-deploy-e2e (tests)"] -.-> cli
   wrapper["scripts/off-deploy (planned)"] -.->|"docker run"| cli
 ```
 
@@ -42,11 +42,11 @@ An arrow means "may depend on". A dependency that is not drawn is not allowed. A
 
 | Building block | Path | Responsible for | Public part | May depend on |
 |---|---|---|---|---|
-| Token server (planned) | `off-deploy-token/` | accounts, client secrets, minting, keys and rotation, JWKS, client-credentials endpoint, health, metrics | HTTP API; `token` commands through the CLI | off-core |
-| CLI (planned) | `off-deploy-cli/` | operator commands, deployment folder, settings, check packs, backup and restore, upgrade; drives `docker compose` | `off-deploy` commands | Token server, bundle |
+| Token server | `off-deploy-token/` | accounts, client secrets, minting, keys and rotation, JWKS, client-credentials endpoint, health, metrics. Built so far: the signing-key file (read, rotate), the frame check of `accounts.yaml`, `/livez`, `/readyz`, JWKS | HTTP API; `token` commands through the CLI | off-core |
+| CLI | `off-deploy-cli/` | operator commands, deployment folder, settings, check packs, backup and restore, upgrade; drives `docker compose`. Built so far: `token serve`, `token rotate`; the runnable JAR of the image | `off-deploy` commands | Token server, bundle |
 | Compose bundle (planned) | `off-deploy-cli/src/main/resources/bundle/` | Compose files, Caddyfile, settings template, pinned service images | the settings and override points | – |
 | Host wrapper (planned) | `scripts/off-deploy` | starts the pinned image with the Docker socket and the deployment folder | the `off-deploy` command on the host | – |
-| E2E tests (planned) | `off-deploy-e2e/` | tests against `BASE_URL` and the stack end-to-end test | – | CLI (build order only) |
+| E2E tests | `off-deploy-e2e/` | tests against `BASE_URL` (run only when it is set; in CI against the built image) and, later, the stack end-to-end test | – | CLI (build order only) |
 
 **Rules:**
 - The token server knows no picocli and no Docker; the CLI only translates commands into calls of the token logic and of `docker compose`.
@@ -55,16 +55,19 @@ An arrow means "may depend on". A dependency that is not drawn is not allowed. A
 
 ## 3. Key flows
 
-Nothing built yet. Planned: setup of a deployment folder, start of the stack, a machine client getting a token and submitting an OFE job, check-pack install, backup and restore, upgrade.
+**CI on a pull request** (PROJ-2): `.github/workflows/delivery.yml` calls factory-pipelines, which runs the checks from `.factory/setup.json`, builds the image from `Dockerfile`, scans it, starts `deploy/compose.test.yml` (the one-shot `keygen` runs `off-deploy token rotate --yes` into a throw-away volume, then `token-server` starts with `token serve`), waits for `/livez` and `/readyz`, and runs the `e2e` command against `BASE_URL`. A push to `main` builds the image and deploys nothing.
+
+Planned: setup of a deployment folder, start of the stack, a machine client getting a token and submitting an OFE job, check-pack install, backup and restore, upgrade.
 
 ## 4. Data and state
 
 | What | Where | Owner (writes) | Read by |
 |---|---|---|---|
 | Settings, release reference (planned) | deployment folder `.env` | operator, CLI (`setup`, `upgrade`) | CLI, bundle |
-| Accounts (planned) | deployment folder `accounts.yaml` | operator, CLI (`client add/remove`) | token server |
+| Accounts | deployment folder `accounts.yaml` (or `OFF_DEPLOY_ACCOUNTS_FILE`); so far only the frame `accounts:` (a list) is checked | operator, CLI (`client add/remove`, planned) | token server (`/readyz`) |
 | Check-pack list (planned) | deployment folder `packs.yaml` | CLI (`pack install/remove`) | CLI |
-| Token keys, client-secret hashes (planned) | deployment folder `secrets/` | CLI (`setup`, `token rotate`, `client add`) | token server |
+| Token signing keys | deployment folder `secrets/token-keys` (or `OFF_DEPLOY_TOKEN_KEYS_FILE`), format in [decisions/PROJ-2-token-key-file-format.md](decisions/PROJ-2-token-key-file-format.md) | CLI (`token rotate`; `setup` planned) | token server (`/readyz`, JWKS) |
+| Client-secret hashes (planned) | deployment folder `secrets/` | CLI (`setup`, `client add`) | token server |
 | Secrets of the services (planned) | deployment folder `secrets/` | CLI (`setup`) | OFE, OFC, OVA |
 | JWKS (planned) | deployment folder, served by Caddy | CLI (`token jwks`, `token rotate`) | services, clients |
 | The services' data (planned) | Docker volumes and PostgreSQL of the stack | the services | the services, backup service |
@@ -78,11 +81,12 @@ Backup and restore: see [operations.md](operations.md).
 | Interface | Kind | For whom | Defined in |
 |---|---|---|---|
 | Token endpoint `POST /token` (planned) | HTTP API, OAuth 2.0 client credentials | machine clients | `docs/design-system.md` |
-| JWKS `/.well-known/jwks.json` (planned) | HTTP, public | OFE, OFC, OVA | `docs/design-system.md` |
-| `/livez`, `/readyz`, `/health`, `/metrics` (planned) | health and metrics | operators' deployments | `docs/operations.md` |
-| `off-deploy` commands (planned) | CLI | operators | `docs/design-system.md` |
+| JWKS `/.well-known/jwks.json` | HTTP, public; read from the key file on each request | OFE, OFC, OVA | `docs/design-system.md` |
+| `/livez`, `/readyz` | health without details; `/readyz` checks the signing keys and `accounts.yaml` | operators' deployments, CI test environment | `docs/operations.md` |
+| `/health`, `/metrics` (planned) | health and metrics | operators' deployments | `docs/operations.md` |
+| `off-deploy` commands (`token serve`, `token rotate`; the rest planned) | CLI | operators | `docs/design-system.md` |
 | Deployment folder format (planned) | file format, compatible within a major version | operators | `docs/design-system.md` |
-| The `off-deploy` image (planned) | OCI image, the release | operators | `docs/operations.md` |
+| The `off-deploy` image | OCI image, the release: runnable JAR, Docker CLI and Compose plugin; user 10001; default command `token serve` | operators | `Dockerfile`, `docs/operations.md` |
 
 ### Consumed
 
@@ -99,19 +103,21 @@ Backup and restore: see [operations.md](operations.md).
 ## 6. Cross-cutting
 
 - **Errors:** CLI messages with a code and what to do, fixed exit codes; token endpoint errors in RFC 6749 format, other HTTP errors as RFC 9457 problem details (`docs/design-system.md`).
-- **Logging:** JSON lines on stdout with named events; no tokens, secrets or key material.
+- **Logging:** planned: JSON lines with named events; no tokens, secrets or key material. Today plain Logback lines on stderr (see Known debt).
 - **Security:** ES256 tokens with one audience per service; client secrets stored only as hashes; all secrets as files with the modes each service requires; nothing private published by the proxy.
 - **Configuration:** the deployment folder's `.env` for the stack; `OFF_DEPLOY_…` variables and `…_FILE` secrets for the token server.
 - **Testing:** JUnit 5 + AssertJ; E2E against `BASE_URL` in CI; the stack end-to-end test in CI with a Docker daemon (`docs/stack.md`).
 
 ## 7. Deployment
 
-See [operations.md](operations.md).
+See [operations.md](operations.md). CI: `.github/workflows/delivery.yml` (factory-pipelines) on every pull request and push to `main`; the image from `Dockerfile` (multi-stage: Maven in Temurin 21 JDK, runtime Temurin 21 JRE, both pinned by digest); the test environment `deploy/compose.test.yml`.
 
 ## 8. Decisions
 
-Nothing recorded yet. The decisions of `/init` are in [stack.md](stack.md) and [operations.md](operations.md).
+The decisions of `/init` are in [stack.md](stack.md) and [operations.md](operations.md).
+
+- [PROJ-2-token-key-file-format.md](decisions/PROJ-2-token-key-file-format.md): the signing keys are one JSON file of private P-256 JWKs, current key first, at most two, `kid` = RFC 7638 thumbprint, written only by `token rotate`. In force.
 
 ## 9. Known debt
 
-Nothing yet.
+- Log lines are plain Logback text on stderr, not yet the JSON lines with named events from `docs/stack.md` (PROJ-2; to be done with the token endpoint, PROJ-4).
