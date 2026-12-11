@@ -13,8 +13,16 @@ COPY mvnw pom.xml .java-version LICENSE ./
 COPY off-deploy-token/ off-deploy-token/
 COPY off-deploy-cli/ off-deploy-cli/
 COPY off-deploy-e2e/pom.xml off-deploy-e2e/pom.xml
+# The wrapper downloads Maven with a single wget call. .mvn/wgetrc makes wget retry (Maven Central
+# rate-limits busy CI addresses with HTTP 429); on top of that the download alone (mvnw --version) is
+# tried up to three times, and MVNW_VERBOSE shows wget's own error instead of only "Failed to fetch".
 RUN --mount=type=cache,target=/root/.m2 \
-    WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -DskipTests -pl off-deploy-cli -am package \
+    for attempt in 1 2 3; do \
+      MVNW_VERBOSE=true WGETRC=/src/.mvn/wgetrc ./mvnw -B --version && break; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      echo "Maven download failed (attempt ${attempt} of 3), retrying in 60 s" >&2; sleep 60; \
+    done \
+    && ./mvnw -B -q -DskipTests -pl off-deploy-cli -am package \
     && cp off-deploy-cli/target/off-deploy-cli-*-all.jar /off-deploy.jar
 
 # Docker CLI and Compose plugin for linux/amd64, checked against fixed checksums.
