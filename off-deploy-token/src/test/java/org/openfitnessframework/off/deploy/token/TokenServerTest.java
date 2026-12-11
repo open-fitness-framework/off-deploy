@@ -25,9 +25,9 @@ class TokenServerTest {
   private TokenServer server;
 
   @BeforeEach
-  void start() {
+  void start() throws Exception {
     settings = TokenServerSettings.of(Map.of(), folder).withPort(0);
-    server = TokenServer.start(settings);
+    server = TokenServer.start(settings, HealthSettings.none());
   }
 
   @AfterEach

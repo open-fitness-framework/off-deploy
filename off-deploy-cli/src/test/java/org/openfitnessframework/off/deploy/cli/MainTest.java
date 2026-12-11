@@ -160,4 +160,103 @@ class MainTest {
     assertThat(run("--version")).isZero();
     assertThat(out.toString()).contains("off-deploy ");
   }
+
+  @Test
+  void serveRefusesAHealthTokenVariableAndNamesIt() {
+    int code =
+        Main.run(
+            context(
+                Map.of("HEALTH_TOKEN", "value-from-the-environment"),
+                server -> {
+                  throw new AssertionError("not expected to serve");
+                }),
+            "token",
+            "serve",
+            "--dir",
+            folder.toString());
+
+    assertThat(code).isEqualTo(2);
+    assertThat(err.toString())
+        .startsWith("ERROR HEALTH_TOKEN_IN_ENVIRONMENT:")
+        .contains("HEALTH_TOKEN_FILE")
+        .doesNotContain("value-from-the-environment");
+    assertThat(out.toString()).doesNotContain("value-from-the-environment");
+  }
+
+  @Test
+  void serveRefusesAHealthTokenFileThatCannotBeRead() {
+    int code =
+        Main.run(
+            context(
+                Map.of("HEALTH_TOKEN_FILE", folder.resolve("missing").toString()),
+                server -> {
+                  throw new AssertionError("not expected to serve");
+                }),
+            "token",
+            "serve",
+            "--dir",
+            folder.toString());
+
+    assertThat(code).isEqualTo(2);
+    assertThat(err.toString()).startsWith("ERROR HEALTH_TOKEN_FILE_INVALID:");
+  }
+
+  @Test
+  void serveAnswersHealthWithTheTokenFromTheFileAndNeverLogsIt() throws Exception {
+    assertThat(run("token", "rotate", "--yes", "--dir", folder.toString())).isZero();
+    Files.writeString(folder.resolve("accounts.yaml"), "accounts: []\n");
+    Path tokenFile = Files.writeString(folder.resolve("health-token"), "cli-health-token\n");
+    List<Integer> statuses = new ArrayList<>();
+    List<String> bodies = new ArrayList<>();
+    ch.qos.logback.classic.Logger root =
+        (ch.qos.logback.classic.Logger)
+            org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+    ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> log =
+        new ch.qos.logback.core.read.ListAppender<>();
+    log.start();
+    root.addAppender(log);
+    try {
+      int code =
+          Main.run(
+              context(
+                  Map.of(
+                      "HEALTH_TOKEN_FILE", tokenFile.toString(),
+                      "APP_VERSION", "9.8.7",
+                      "GIT_COMMIT", "abc123"),
+                  server -> {
+                    try (HttpClient client = HttpClient.newHttpClient()) {
+                      for (String token : List.of("cli-health-token", "wrong-cli-token")) {
+                        HttpResponse<String> response =
+                            client.send(
+                                HttpRequest.newBuilder(
+                                        URI.create("http://localhost:" + server.port() + "/health"))
+                                    .header("Authorization", "Bearer " + token)
+                                    .build(),
+                                HttpResponse.BodyHandlers.ofString());
+                        statuses.add(response.statusCode());
+                        bodies.add(response.body());
+                      }
+                    } catch (java.io.IOException e) {
+                      throw new IllegalStateException(e);
+                    }
+                  }),
+              "token",
+              "serve",
+              "--dir",
+              folder.toString());
+
+      assertThat(code).isZero();
+    } finally {
+      root.detachAppender(log);
+    }
+    assertThat(statuses).containsExactly(200, 401);
+    assertThat(bodies.get(0))
+        .contains("\"status\":\"degraded\"", "\"version\":\"9.8.7\"", "\"commit\":\"abc123\"");
+    StringBuilder logged = new StringBuilder();
+    log.list.forEach(event -> logged.append(event.getFormattedMessage()).append('\n'));
+    assertThat(logged.toString())
+        .contains("token server 9.8.7 (abc123)")
+        .doesNotContain("cli-health-token", "wrong-cli-token", "\"d\"");
+    assertThat(out.toString() + err.toString()).doesNotContain("cli-health-token");
+  }
 }
