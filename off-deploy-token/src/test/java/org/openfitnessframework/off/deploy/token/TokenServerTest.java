@@ -27,7 +27,7 @@ class TokenServerTest {
   @BeforeEach
   void start() throws Exception {
     settings = TokenServerSettings.of(Map.of(), folder).withPort(0);
-    server = TokenServer.start(settings, HealthSettings.none());
+    server = TokenServer.start(settings, TestFiles.TOKENS, HealthSettings.none());
   }
 
   @AfterEach
@@ -43,8 +43,8 @@ class TokenServerTest {
   }
 
   private void provideKeysAndAccounts() throws Exception {
-    SigningKeys.rotate(settings.keysFile(), TestFiles.seededRandom("server"));
-    Files.writeString(settings.accountsFile(), "accounts: []\n");
+    TestFiles.rotate(settings.keysFile(), TestFiles.seededRandom("server"));
+    TestFiles.emptyAccounts(settings);
   }
 
   @Test
@@ -59,7 +59,7 @@ class TokenServerTest {
 
   @Test
   void missingSigningKeyMakesOnlyReadyzFail() throws Exception {
-    Files.writeString(settings.accountsFile(), "accounts: []\n");
+    TestFiles.emptyAccounts(settings);
 
     assertThat(get("/livez").statusCode()).isEqualTo(200);
     HttpResponse<String> readyz = get("/readyz");
@@ -69,7 +69,7 @@ class TokenServerTest {
 
   @Test
   void missingAccountsMakeOnlyReadyzFail() throws Exception {
-    SigningKeys.rotate(settings.keysFile(), TestFiles.seededRandom("server"));
+    TestFiles.rotate(settings.keysFile(), TestFiles.seededRandom("server"));
 
     assertThat(get("/livez").statusCode()).isEqualTo(200);
     assertThat(get("/readyz").statusCode()).isEqualTo(503);
@@ -111,7 +111,7 @@ class TokenServerTest {
         .isEqualTo(SigningKeys.read(settings.keysFile()).jwksText())
         .doesNotContain("\"d\"");
 
-    SigningKeys rotated = SigningKeys.rotate(settings.keysFile(), TestFiles.seededRandom("next"));
+    SigningKeys rotated = TestFiles.rotate(settings.keysFile(), TestFiles.seededRandom("next"));
     assertThat(get("/.well-known/jwks.json").body()).isEqualTo(rotated.jwksText());
   }
 

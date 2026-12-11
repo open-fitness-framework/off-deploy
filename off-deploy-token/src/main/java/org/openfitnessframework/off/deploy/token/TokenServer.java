@@ -3,12 +3,21 @@ package org.openfitnessframework.off.deploy.token;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.token.internal.HealthChecks;
 import org.openfitnessframework.off.deploy.token.internal.HealthComponent;
@@ -29,13 +38,34 @@ import tools.jackson.databind.json.JsonMapper;
  *       state of every component as JSON, 503 when a critical one is down; otherwise 401 without
  *       details;
  *   <li>{@code GET /.well-known/jwks.json}: the public keys, read from the key file on each request
- *       so that a rotation needs no restart; 503 problem details without a valid key file.
+ *       so that a rotation needs no restart; 503 problem details without a valid key file;
+ *   <li>{@code POST /token}: the OAuth 2.0 client-credentials grant (RFC 6749) for one audience;
+ *       every other method on {@code /token} answers 405.
  * </ul>
+ *
+ * <p>Every response carries {@code X-Request-Id}: the request's own if it is 1 to 128 characters of
+ * {@code [A-Za-z0-9._-]}, otherwise a new one.
  */
 public final class TokenServer implements AutoCloseable {
 
   /** Path of the public JWKS. */
   public static final String JWKS_PATH = "/.well-known/jwks.json";
+
+  /** Path of the token endpoint. */
+  public static final String TOKEN_PATH = "/token";
+
+  /** The largest request body {@code POST /token} reads. */
+  public static final int MAX_TOKEN_BODY = 8 * 1024;
+
+  /** The error of the {@code accounts} component when accounts and hashes differ. */
+  public static final String ACCOUNTS_DIFFER = "accounts and secrets differ";
+
+  private static final String REQUEST_ID_HEADER = "X-Request-Id";
+  private static final String REQUEST_ID = "requestId";
+  private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,128}");
+  private static final String FORM = "application/x-www-form-urlencoded";
+  private static final String INVALID_CLIENT =
+      "{\"error\":\"invalid_client\",\"error_description\":\"Client authentication failed.\"}";
 
   /** The components of {@code /health}, in the order of {@code health.components}. */
   public static final List<String> COMPONENTS =
@@ -50,31 +80,56 @@ public final class TokenServer implements AutoCloseable {
           + "\"detail\":\"The signing keys are not available.\"}";
   private static final String UNAUTHORIZED =
       "{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401}";
+  private static final String TOKEN_UNAVAILABLE =
+      "{\"type\":\"about:blank\",\"title\":\"Service Unavailable\",\"status\":503,"
+          + "\"detail\":\"The accounts, client secrets or signing keys cannot be loaded.\"}";
+  private static final String METHOD_NOT_ALLOWED =
+      "{\"type\":\"about:blank\",\"title\":\"Method Not Allowed\",\"status\":405,"
+          + "\"detail\":\"Use POST.\"}";
 
-  private final TokenServerSettings settings;
+  private final TokenSettings tokens;
   private final HealthSettings health;
   private final HealthToken token;
+  private final Clock clock;
+  private final TokenFiles.Cached<SigningKeys> keys;
+  private final TokenFiles.Cached<Accounts> accounts;
+  private final TokenFiles.Cached<ClientSecrets> secrets;
+  private final AtomicReference<SigningKeys.@Nullable Key> lastKey = new AtomicReference<>();
   private final HealthChecks checks;
   private final Javalin app;
 
   private TokenServer(
       TokenServerSettings settings,
+      TokenSettings tokens,
       HealthSettings health,
       HealthToken token,
-      List<HealthComponent> components) {
-    this.settings = settings;
+      @Nullable List<HealthComponent> components,
+      Clock clock) {
+    this.tokens = tokens;
     this.health = health;
     this.token = token;
-    this.checks = new HealthChecks(components);
+    this.clock = clock;
+    this.keys = new TokenFiles.Cached<>(settings.keysFile(), "signing-key", SigningKeys::parse);
+    this.accounts = new TokenFiles.Cached<>(settings.accountsFile(), "accounts", Accounts::parse);
+    this.secrets =
+        new TokenFiles.Cached<>(
+            settings.clientSecretsFile(), "client-secrets", ClientSecrets::parse);
+    this.checks = new HealthChecks(components == null ? components() : components);
     this.app =
         Javalin.create(config -> {
           config.startup.showJavalinBanner = false;
           config.startup.showOldJavalinVersionWarning = false;
           config.concurrency.useVirtualThreads = true;
+          config.routes.before(TokenServer::requestId);
           config.routes.get("/livez", ctx -> ctx.contentType(TEXT).result("ok"));
           config.routes.get("/readyz", this::readyz);
           config.routes.get("/health", this::health);
           config.routes.get(JWKS_PATH, this::jwks);
+          config.routes.post(TOKEN_PATH, this::token);
+          config.routes.get(TOKEN_PATH, TokenServer::methodNotAllowed);
+          config.routes.put(TOKEN_PATH, TokenServer::methodNotAllowed);
+          config.routes.patch(TOKEN_PATH, TokenServer::methodNotAllowed);
+          config.routes.delete(TOKEN_PATH, TokenServer::methodNotAllowed);
         });
   }
 
@@ -82,37 +137,48 @@ public final class TokenServer implements AutoCloseable {
    * Starts the server on all interfaces.
    *
    * @param settings port and files
+   * @param tokens issuer, audiences and the stack's organisation
    * @param health the health settings
    * @return the running server
    * @throws SettingsException if the health token file is named but cannot be read or is empty
    */
-  public static TokenServer start(TokenServerSettings settings, HealthSettings health)
+  public static TokenServer start(
+      TokenServerSettings settings, TokenSettings tokens, HealthSettings health)
       throws SettingsException {
-    return start(settings, health, components(settings, health));
+    return start(settings, tokens, health, null, Clock.systemUTC());
   }
 
   /**
-   * Starts the server with other health components, for tests.
+   * Starts the server with other health components or another clock, for tests.
    *
    * @param settings port and files
+   * @param tokens issuer, audiences and the stack's organisation
    * @param health the health settings
-   * @param components the health components
+   * @param components the health components, or null for the real ones
+   * @param clock the clock
    * @return the running server
    * @throws SettingsException if the health token file is named but cannot be read or is empty
    */
   static TokenServer start(
-      TokenServerSettings settings, HealthSettings health, List<HealthComponent> components)
+      TokenServerSettings settings,
+      TokenSettings tokens,
+      HealthSettings health,
+      @Nullable List<HealthComponent> components,
+      Clock clock)
       throws SettingsException {
     HealthToken token = readToken(health.tokenFile());
-    TokenServer server = new TokenServer(settings, health, token, components);
+    TokenServer server = new TokenServer(settings, tokens, health, token, components, clock);
     server.app.start(settings.port());
     LOG.info(
-        "token server {} ({}) listening on port {} (keys {}, accounts {})",
+        "token server {} ({}) listening on port {} (keys {}, accounts {}, client secrets {},"
+            + " issuer {})",
         health.version(),
         health.commit(),
         server.port(),
         settings.keysFile(),
-        settings.accountsFile());
+        settings.accountsFile(),
+        settings.clientSecretsFile(),
+        tokens.issuer());
     if (health.tokenFile() == null) {
       LOG.warn(
           "{} is not set: /health answers 401 to every request",
@@ -126,30 +192,20 @@ public final class TokenServer implements AutoCloseable {
     return server;
   }
 
-  static List<HealthComponent> components(TokenServerSettings settings, HealthSettings health) {
+  private List<HealthComponent> components() {
     return List.of(
         new HealthComponent(
             "signing-key",
             true,
             () -> {
               try {
-                SigningKeys.read(settings.keysFile());
+                keys.get();
                 return HealthComponent.Outcome.UP;
               } catch (TokenFileException e) {
                 return HealthComponent.Outcome.down("key not loadable", e.getMessage());
               }
             }),
-        new HealthComponent(
-            "accounts",
-            true,
-            () -> {
-              try {
-                Accounts.check(settings.accountsFile());
-                return HealthComponent.Outcome.UP;
-              } catch (TokenFileException e) {
-                return HealthComponent.Outcome.down("accounts not loadable", e.getMessage());
-              }
-            }),
+        new HealthComponent("accounts", true, this::accountsOutcome),
         new HealthComponent(
             "jwks-published",
             false,
@@ -158,11 +214,26 @@ public final class TokenServer implements AutoCloseable {
                 health.caFile(),
                 () -> {
                   try {
-                    return SigningKeys.read(settings.keysFile()).thumbprints();
+                    return keys.get().thumbprints();
                   } catch (TokenFileException e) {
                     return null;
                   }
                 })));
+  }
+
+  private HealthComponent.Outcome accountsOutcome() {
+    List<String> differ;
+    try {
+      differ = secrets.get().differences(accounts.get());
+    } catch (TokenFileException e) {
+      return HealthComponent.Outcome.down("accounts not loadable", e.getMessage());
+    }
+    if (!differ.isEmpty()) {
+      return HealthComponent.Outcome.down(
+          ACCOUNTS_DIFFER,
+          "active accounts and client-secret hashes differ for: " + String.join(", ", differ));
+    }
+    return HealthComponent.Outcome.UP;
   }
 
   private static HealthToken readToken(@Nullable Path file) throws SettingsException {
@@ -253,12 +324,242 @@ public final class TokenServer implements AutoCloseable {
 
   private void jwks(Context ctx) {
     try {
-      SigningKeys keys = SigningKeys.read(settings.keysFile());
-      ctx.contentType("application/json").result(keys.jwks());
+      ctx.contentType("application/json").result(keys.get().jwks());
     } catch (TokenFileException e) {
       LOG.warn("JWKS not available: {}", e.getMessage());
       ctx.status(503).contentType(PROBLEM).result(UNAVAILABLE);
     }
+  }
+
+  private static void requestId(Context ctx) {
+    String given = ctx.header(REQUEST_ID_HEADER);
+    String id =
+        given != null && REQUEST_ID_PATTERN.matcher(given).matches()
+            ? given
+            : UUID.randomUUID().toString();
+    ctx.attribute(REQUEST_ID, id);
+    ctx.header(REQUEST_ID_HEADER, id);
+  }
+
+  private static String requestIdOf(Context ctx) {
+    String id = ctx.attribute(REQUEST_ID);
+    return id == null ? "-" : id;
+  }
+
+  private static void methodNotAllowed(Context ctx) {
+    ctx.header("Allow", "POST");
+    ctx.status(405).contentType(PROBLEM).result(METHOD_NOT_ALLOWED);
+  }
+
+  private static void oauthError(Context ctx, int status, String error, String description) {
+    ctx.status(status)
+        .contentType("application/json")
+        .result(JSON.writeValueAsString(Map.of("error", error, "error_description", description)));
+  }
+
+  private static void invalidClient(Context ctx) {
+    ctx.header("WWW-Authenticate", "Basic");
+    ctx.status(401).contentType("application/json").result(INVALID_CLIENT);
+  }
+
+  /** Client id and secret from HTTP Basic (RFC 6749, section 2.3.1). */
+  private record Credentials(String id, String secret) {}
+
+  private static Optional<Credentials> basic(String header) {
+    if (!header.regionMatches(true, 0, "Basic ", 0, 6)) {
+      return Optional.empty();
+    }
+    try {
+      String decoded =
+          new String(
+              Base64.getDecoder().decode(header.substring(6).strip()), StandardCharsets.UTF_8);
+      int colon = decoded.indexOf(':');
+      if (colon < 0) {
+        return Optional.empty();
+      }
+      return Optional.of(
+          new Credentials(
+              URLDecoder.decode(decoded.substring(0, colon), StandardCharsets.UTF_8),
+              URLDecoder.decode(decoded.substring(colon + 1), StandardCharsets.UTF_8)));
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  /** The parameters of a form body; null if one is repeated or not decodable. */
+  private static @Nullable Map<String, String> form(byte[] body) {
+    Map<String, String> params = new LinkedHashMap<>();
+    String text = new String(body, StandardCharsets.UTF_8);
+    for (String pair : text.split("&", -1)) {
+      if (pair.isEmpty()) {
+        continue;
+      }
+      int equals = pair.indexOf('=');
+      try {
+        String name =
+            URLDecoder.decode(
+                equals < 0 ? pair : pair.substring(0, equals), StandardCharsets.UTF_8);
+        String value =
+            equals < 0 ? "" : URLDecoder.decode(pair.substring(equals + 1), StandardCharsets.UTF_8);
+        if (params.put(name, value) != null) {
+          return null;
+        }
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
+    return params;
+  }
+
+  /** A client id as it may appear in the log: only text of the form of an id. */
+  private static String loggable(String clientId) {
+    return Account.validId(clientId) ? clientId : "(not a valid client id)";
+  }
+
+  private void token(Context ctx) throws IOException {
+    ctx.header("Cache-Control", "no-store");
+    ctx.header("Pragma", "no-cache");
+    String requestId = requestIdOf(ctx);
+    if (ctx.req().getContentLengthLong() > MAX_TOKEN_BODY) {
+      oauthError(ctx, 413, "invalid_request", "The request body is larger than 8 KiB.");
+      return;
+    }
+    String type = ctx.req().getContentType();
+    String mediaType = type == null ? "" : type.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+    if (!mediaType.equals(FORM)) {
+      oauthError(ctx, 400, "invalid_request", "The body must be " + FORM + ".");
+      return;
+    }
+    byte[] body = ctx.req().getInputStream().readNBytes(MAX_TOKEN_BODY + 1);
+    if (body.length > MAX_TOKEN_BODY) {
+      oauthError(ctx, 413, "invalid_request", "The request body is larger than 8 KiB.");
+      return;
+    }
+    Map<String, String> params = form(body);
+    if (params == null) {
+      oauthError(ctx, 400, "invalid_request", "A parameter is repeated or not form-urlencoded.");
+      return;
+    }
+    String authorization = ctx.header("Authorization");
+    Credentials credentials = null;
+    if (authorization != null) {
+      Optional<Credentials> fromHeader = basic(authorization);
+      if (fromHeader.isEmpty()) {
+        LOG.info(
+            "event=client_refused client_id=- request_id={} reason=authorization_header",
+            requestId);
+        invalidClient(ctx);
+        return;
+      }
+      credentials = fromHeader.get();
+      String bodyId = params.get("client_id");
+      if (bodyId != null && !bodyId.equals(credentials.id())) {
+        oauthError(ctx, 400, "invalid_request", "client_id differs from the client of HTTP Basic.");
+        return;
+      }
+      if (params.containsKey("client_secret")) {
+        oauthError(
+            ctx,
+            400,
+            "invalid_request",
+            "Send the client secret either with HTTP Basic or in the body, not both.");
+        return;
+      }
+    }
+    String grantType = params.get("grant_type");
+    if (!"client_credentials".equals(grantType)) {
+      oauthError(ctx, 400, "unsupported_grant_type", "grant_type must be client_credentials.");
+      return;
+    }
+    String audienceName = params.get("audience");
+    Optional<Audience> audience =
+        audienceName == null ? Optional.empty() : Audience.fromId(audienceName);
+    if (audience.isEmpty()) {
+      oauthError(ctx, 400, "invalid_request", "audience must be one of ofe, ofc, ova.");
+      return;
+    }
+    if (credentials == null) {
+      String id = params.get("client_id");
+      String secret = params.get("client_secret");
+      if (id == null || secret == null) {
+        LOG.info(
+            "event=client_refused client_id={} request_id={} reason=no_credentials",
+            id == null ? "-" : loggable(id),
+            requestId);
+        invalidClient(ctx);
+        return;
+      }
+      credentials = new Credentials(id, secret);
+    }
+    Accounts accountsNow;
+    ClientSecrets secretsNow;
+    SigningKeys keysNow;
+    try {
+      accountsNow = accounts.get();
+      secretsNow = secrets.get();
+      keysNow = keys.get();
+    } catch (TokenFileException e) {
+      LOG.warn("event=token_unavailable request_id={} problem={}", requestId, e.getMessage());
+      ctx.status(503).contentType(PROBLEM).result(TOKEN_UNAVAILABLE);
+      return;
+    }
+    boolean secretMatches = secretsNow.matches(credentials.id(), credentials.secret());
+    Optional<Account> account = accountsNow.find(credentials.id());
+    String refusal =
+        account.isEmpty()
+            ? "unknown_client"
+            : account.get().removed() ? "removed_client" : secretMatches ? null : "wrong_secret";
+    if (refusal != null) {
+      LOG.info(
+          "event=client_refused client_id={} request_id={} reason={}",
+          loggable(credentials.id()),
+          requestId,
+          refusal);
+      invalidClient(ctx);
+      return;
+    }
+    Account client = account.get();
+    if (client.rolesFor(audience.get()).isEmpty()) {
+      oauthError(
+          ctx,
+          400,
+          "invalid_scope",
+          "The client has no role for the audience " + audience.get().id() + ".");
+      return;
+    }
+    Instant now = clock.instant();
+    SigningKeys.Key key = signingKey(keysNow, now);
+    String jwt =
+        Tokens.mint(client, audience.get(), tokens, key, now, Tokens.CLIENT_TOKEN_LIFETIME);
+    LOG.info(
+        "event=token_issued client_id={} audience={} kid={} request_id={}",
+        client.id(),
+        audience.get().id(),
+        key.kid(),
+        requestId);
+    Map<String, Object> response = new LinkedHashMap<>();
+    response.put("access_token", jwt);
+    response.put("token_type", "Bearer");
+    response.put("expires_in", Tokens.CLIENT_TOKEN_LIFETIME.toSeconds());
+    ctx.status(200).contentType("application/json").result(JSON.writeValueAsString(response));
+  }
+
+  /**
+   * The key to sign with: the one the clock picks, unless the key used last signs from a later time
+   * and is still in the file (the clock went back): then that one, so the server never falls back
+   * to an older key.
+   */
+  SigningKeys.Key signingKey(SigningKeys keysNow, Instant now) {
+    SigningKeys.Key pick = keysNow.signingKey(now);
+    SigningKeys.Key last = lastKey.get();
+    if (last != null) {
+      Optional<SigningKeys.Key> still = keysNow.key(last.kid());
+      if (still.isPresent() && still.get().signsFrom().isAfter(pick.signsFrom())) {
+        pick = still.get();
+      }
+    }
+    lastKey.set(pick);
+    return pick;
   }
 
   /** Stops the server. */

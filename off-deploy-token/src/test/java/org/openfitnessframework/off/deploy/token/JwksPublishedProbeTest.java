@@ -38,7 +38,7 @@ class JwksPublishedProbeTest {
 
   @BeforeEach
   void keys() throws Exception {
-    keys = SigningKeys.rotate(folder.resolve("keys"), TestFiles.seededRandom("published"));
+    keys = TestFiles.rotate(folder.resolve("keys"), TestFiles.seededRandom("published"));
   }
 
   private Outcome check(String path) {
@@ -58,7 +58,7 @@ class JwksPublishedProbeTest {
 
   @Test
   void upWithBothKeysDuringARotation() throws Exception {
-    keys = SigningKeys.rotate(folder.resolve("keys"), TestFiles.seededRandom("second"));
+    keys = TestFiles.rotate(folder.resolve("keys"), TestFiles.seededRandom("second"));
     tls.answer("/jwks.json", TestTls.Answer.ok(keys.jwksText()));
 
     assertThat(keys.size()).isEqualTo(2);
@@ -68,7 +68,7 @@ class JwksPublishedProbeTest {
   @Test
   void keysDifferAfterARotationThatWasNotPublished() throws Exception {
     tls.answer("/jwks.json", TestTls.Answer.ok(keys.jwksText()));
-    keys = SigningKeys.rotate(folder.resolve("keys"), TestFiles.seededRandom("unpublished"));
+    keys = TestFiles.rotate(folder.resolve("keys"), TestFiles.seededRandom("unpublished"));
 
     assertThat(check("/jwks.json").error()).isEqualTo("keys differ");
   }
