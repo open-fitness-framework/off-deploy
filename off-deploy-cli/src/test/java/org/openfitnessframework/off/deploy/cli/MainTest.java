@@ -34,7 +34,13 @@ class MainTest {
     }
     random.setSeed("cli-test".getBytes(StandardCharsets.UTF_8));
     return new CliContext(
-        environment, new PrintWriter(out, true), new PrintWriter(err, true), random, 0, waiter);
+        environment,
+        new PrintWriter(out, true),
+        new PrintWriter(err, true),
+        random,
+        0,
+        waiter,
+        org.openfitnessframework.off.deploy.cli.folder.FolderTools.system(environment));
   }
 
   private int run(String... args) {

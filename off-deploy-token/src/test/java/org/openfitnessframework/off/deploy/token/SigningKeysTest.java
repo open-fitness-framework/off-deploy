@@ -43,6 +43,17 @@ class SigningKeysTest {
   }
 
   @Test
+  void newKeyFileHoldsOneValidKeyAndCanBeRotated() throws Exception {
+    Files.createDirectories(keyFile().getParent());
+    Files.write(keyFile(), SigningKeys.newKeyFile(TestFiles.seededRandom("setup")));
+
+    SigningKeys keys = SigningKeys.read(keyFile());
+    assertThat(keys.size()).isEqualTo(1);
+    assertThat(keys.thumbprints()).containsExactly(keys.currentKid());
+    assertThat(SigningKeys.rotate(keyFile(), TestFiles.seededRandom("next")).size()).isEqualTo(2);
+  }
+
+  @Test
   void rotateKeepsThePreviousKeyAndDropsOlderOnes() throws Exception {
     SigningKeys first = SigningKeys.rotate(keyFile(), TestFiles.seededRandom("a"));
     SigningKeys second = SigningKeys.rotate(keyFile(), TestFiles.seededRandom("b"));
