@@ -1,12 +1,32 @@
 # Features
 
-> Zentrale Übersicht. `/init` legt die Feature-Karte an, `/write-spec` die Specs, die Factory pflegt den Status.
+> Central overview. `/init` creates the feature map, `/write-spec` the specs, the factory maintains the status.
 
-Nächste freie ID: PROJ-1
+Next free ID: PROJ-14
 
-| ID | Feature | Status | Ordner |
-|----|---------|--------|--------|
+| ID | Feature | Type | Status | Folder |
+|----|---------|------|--------|--------|
+| PROJ-1 | Conventions check | Platform | Planned | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
+| PROJ-2 | CI and test environment | Platform | Planned | [PROJ-2-ci-test](PROJ-2-ci-test/) |
+| PROJ-3 | Health check | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
+| PROJ-4 | Token server: accounts, client-credentials endpoint, minting, JWKS, key rotation | Product | Roadmap | |
+| PROJ-5 | Deployment folder: `setup` and `status`, settings file, release reference, secrets with correct modes, host checks | Product | Roadmap | |
+| PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, migrations, domain mode, metrics profile | Product | Roadmap | |
+| PROJ-7 | OFE and runner in the stack: token wiring, publishing to the OFC, OFE token refresh | Product | Roadmap | |
+| PROJ-8 | Local mode with Caddy's internal CA | Product | Roadmap | |
+| PROJ-9 | Check packs: install, remove, list | Product | Roadmap | |
+| PROJ-10 | Backup and restore with restic | Product | Roadmap | |
+| PROJ-11 | Releases and upgrades: version set, `upgrade`, compatibility of deployment folders, Renovate | Product | Roadmap | |
+| PROJ-12 | Stack end-to-end test in CI (the quick start in local mode) | Product | Roadmap | |
+| PROJ-13 | Quick start and operator guide | Product | Roadmap | |
 
-**Bau-Reihenfolge:** _wird mit `/init` festgelegt_
+**Build order:**
+```
+P0: PROJ-1 → PROJ-2 → PROJ-3
+P1: PROJ-4 · PROJ-5 (both start once PROJ-2 is done) → PROJ-6 (needs PROJ-5) → PROJ-7 (needs PROJ-4, PROJ-6)
+P2: PROJ-8 (needs PROJ-7 and the OFE's gateway CA setting) · PROJ-9 (needs PROJ-7) · PROJ-10 (needs PROJ-7)
+P3: PROJ-11 (needs PROJ-5 to PROJ-7) → PROJ-12 (needs PROJ-8 to PROJ-11) → PROJ-13 (needs all)
+Product features start once PROJ-2 is done.
+```
 
-**Status:** Roadmap (geplant) → Planned (Spec fertig) → Architected → In Progress → In Review → Approved (QA bestanden) → Deployed
+**Status:** Roadmap (no spec yet) → Planned (spec written) → Done (merged). Progress in between is shown on the board.

@@ -1,12 +1,44 @@
-# Design-System
+# Design System: CLI, Settings and API Guide
 
-> Wird mit `/init` festgelegt. Die Factory nutzt es für jede Oberfläche.
+> Decided with `/init` on 2026-12-11. off-deploy has no graphical UI. Its "design" is the operator CLI, the settings file and deployment folder, and the token server's HTTP API. The factory follows this guide for every command, setting and endpoint. It follows the OFE's guide wherever the two overlap.
 
-## Farben
-_Primär, Sekundär, Hintergrund, Text, Fehler, Erfolg (Hex-Werte)_
+## Principles
 
-## Typografie
-_Schriften, Größen, Gewichte_
+1. **Operators first.** The reader knows Docker and a little Linux, not Java or OFF internals. Every message says what happened and what to do next.
+2. **Nothing silent.** A setting that is unknown, renamed, removed or invalid is reported by name. Nothing is fixed up or ignored quietly.
+3. **Safe by default.** Secrets never appear in output. Keys are never overwritten. Destructive steps need `--yes`.
+4. **Same words as OFF.** Roles and artifacts are named as in the specification and `off-design` ("issuer", "report", "trust policy", "check pack"). No synonyms of our own.
+5. **Small surface.** Few commands, few settings; every setting has a safe default unless it is identity (host names, issuer).
 
-## Komponenten
-_UI-Bibliothek, Abstände, Ecken, Schatten, Stil (z. B. ruhig und professionell)_
+## CLI (`off-deploy`)
+
+- **Commands:** `setup`, `status`, `up`, `down`, `logs`, `pack install|remove|list`, `token mint|jwks|rotate|serve`, `client add|remove|list`, `backup`, `restore`, `upgrade`, `version`. Each command works on the deployment folder given by `--dir` (default: the current directory).
+- **Output:** results to stdout; diagnostics and progress to stderr, never parsed. Human-readable by default; `--json` gives one JSON document.
+- **Messages:** one line per problem: `ERROR <CODE>: <what happened>. <what to do>.`, for example `ERROR SETTING_UNKNOWN: OFC_HOSTNAME is not a setting (did you mean OFC_HOST?). Fix the name in .env.` Codes are `UPPER_SNAKE_CASE`, in one documented enum.
+- **Exit codes:**
+  - `0` success;
+  - `1` the command ran but the stack is not healthy (`status`, `up` waiting for `/readyz`) or a check pack was refused;
+  - `2` usage error or invalid settings, accounts or pack list;
+  - `3` internal error;
+  - `4` a dependency is unreachable (Docker, the registry, GitHub Releases).
+- **No interactive prompts.** Destructive steps (`restore`, `pack remove`, `token rotate`, `client remove`) refuse without `--yes` and say what they would do.
+- **Secrets in output:** only `client add` prints a client secret, once, and says it cannot be shown again. Tokens printed by `token mint` go to stdout only, never to logs.
+
+## Deployment folder and settings
+
+- **Files:** `.env` (settings), `accounts.yaml`, `packs.yaml`, optional `compose.override.yml`, `secrets/` (never committed), `.gitignore`. `setup` writes them with comments; nothing else in the folder comes from the release.
+- **Settings file:** one `KEY=value` per line, grouped under comment headings (Identity, Hosts and TLS, Operator details, Resources, Backup). Every line has a comment above it saying what it does, its default and an example. Names are `UPPER_SNAKE_CASE` without a service prefix where they are off-deploy's own (`MODE`, `OFE_HOST`, `BACKUP_TARGET`); sizes in bytes or with `M`/`G` suffixes, durations in ISO 8601, as in the OFE.
+- **Release reference:** one line, `OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:X.Y.Z@sha256:…`, the only thing `upgrade` changes.
+- **YAML files:** small and flat; unknown keys are errors.
+
+## Token server API
+
+- **Endpoints:** `POST /token` (OAuth 2.0 client-credentials grant, `application/x-www-form-urlencoded`, parameters `grant_type`, `audience` naming the service (`ofe`, `ofc`, `ova`), client credentials in the body or HTTP Basic); `GET /.well-known/jwks.json` (also served by the proxy as a static file); `/livez`, `/readyz`, `/health`; `/openapi.json`.
+- **Token response:** RFC 6749 JSON (`access_token`, `token_type` `Bearer`, `expires_in`). Errors use RFC 6749's error format (`invalid_client`, `invalid_request`, `unsupported_grant_type`, `invalid_scope` for an audience the client may not use) with HTTP 400 or 401; every other error is RFC 9457 problem details, as in the services.
+- **Refusals** never say which part of a credential was wrong.
+- **Headers:** `X-Request-Id` taken over (1 to 128 characters of `[A-Za-z0-9._-]`) or generated, logged and returned.
+
+## Documentation
+
+- English, short sentences, one task per page section; every command shown is copy-pasteable and tested in CI where the quick start runs it.
+- Words for people and roles follow `off-design`.
