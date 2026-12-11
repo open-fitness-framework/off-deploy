@@ -10,7 +10,7 @@ Next free ID: PROJ-14
 | PROJ-2 | CI and test environment | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check | Platform | Done | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Token server: accounts, client-credentials endpoint, minting, two-phase key rotation | Product | Planned | [PROJ-4-token-server](PROJ-4-token-server/) |
-| PROJ-5 | Deployment folder: host wrapper, `setup` and `check`, settings and secrets registry, release reference, host checks | Product | Planned | [PROJ-5-deployment-folder](PROJ-5-deployment-folder/) |
+| PROJ-5 | Deployment folder: host wrapper, `setup` and `check`, settings and secrets registry, release reference, host checks | Product | Done | [PROJ-5-deployment-folder](PROJ-5-deployment-folder/) |
 | PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, migrations, domain mode, metrics profile, `up`/`down`/`logs`/`status` | Product | Roadmap | |
 | PROJ-7 | OFE and runner in the stack: token wiring, publishing to the OFC, OFE token refresh | Product | Roadmap | |
 | PROJ-8 | Local mode with Caddy's internal CA | Product | Roadmap | |
