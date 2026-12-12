@@ -197,10 +197,9 @@ public final class TokenServer implements AutoCloseable {
   /**
    * Runs the work of {@code POST /token} (form parsing, secret hashing, minting and signing) a
    * number of times with a throw-away key and account, so that the JIT compiler has compiled it
-   * before the first clients arrive. Under the CPU limit of docs/operations.md (0.25 vCPU)
-   * compiling during a burst of first requests otherwise costs more CPU time than answering them
-   * (PROJ-4, AC-24). The tokens are thrown away; the key exists only in memory and is never
-   * published.
+   * before the first clients arrive. Under the CPU limit of docs/operations.md (0.5 vCPU) compiling
+   * during a burst of first requests otherwise costs more CPU time than answering them (PROJ-4,
+   * AC-24). The tokens are thrown away; the key exists only in memory and is never published.
    *
    * @param tokens issuer, audiences and the stack's organisation
    * @param rounds how many tokens to mint per audience
@@ -426,7 +425,7 @@ public final class TokenServer implements AutoCloseable {
   /**
    * Jetty's selector and acceptor run on platform threads, the requests on virtual threads. With an
    * all-virtual pool the selector blocks in epoll on a virtual thread, which pins its carrier; with
-   * one CPU (the limit of 0.25 vCPU gives the JVM one) the server then stops answering.
+   * one CPU (the limit of 0.5 vCPU gives the JVM one) the server then stops answering.
    */
   private static QueuedThreadPool threadPool() {
     QueuedThreadPool pool = new QueuedThreadPool(MAX_PLATFORM_THREADS, MIN_PLATFORM_THREADS);

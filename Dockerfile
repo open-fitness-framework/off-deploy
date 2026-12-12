@@ -67,7 +67,7 @@ COPY --from=build /off-deploy.jar /opt/off-deploy/off-deploy.jar
 USER 10001
 WORKDIR /deployment
 EXPOSE 8080
-# -XX:TieredStopAtLevel=1: only the quick C1 compiler. Under the token server's limit of 0.25 vCPU
+# -XX:TieredStopAtLevel=1: only the quick C1 compiler. Under the token server's limit of 0.5 vCPU
 # (docs/operations.md) C2 compiling during a burst of requests costs more CPU time than it saves; the
 # short CLI commands start faster too (PROJ-4, AC-24).
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:TieredStopAtLevel=1", "-jar", "/opt/off-deploy/off-deploy.jar"]
