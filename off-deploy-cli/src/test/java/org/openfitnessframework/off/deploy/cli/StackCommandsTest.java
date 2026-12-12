@@ -189,6 +189,14 @@ class StackCommandsTest {
     return folder;
   }
 
+  /** After a change of the issuer before the OFE's first start: a new key, as check says. */
+  private void newIssuerKey(Path folder) throws IOException {
+    Files.delete(folder.resolve("secrets/ofe-signing-key"));
+    assertThat(run("setup")).as(err::toString).isZero();
+    commands.calls.clear();
+    commands.environments.clear();
+  }
+
   private static void set(Path folder, String name, String value) throws IOException {
     Path env = folder.resolve(".env");
     String text = Files.readString(env, StandardCharsets.UTF_8);
@@ -214,6 +222,7 @@ class StackCommandsTest {
     Path folder = setup();
     set(folder, "HTTP_PORT", "18080");
     set(folder, "HTTPS_PORT", "18443");
+    newIssuerKey(folder);
     allReady();
     commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
 
@@ -300,7 +309,7 @@ class StackCommandsTest {
   }
 
   // AC-1 (Engine line and note), AC-7 (revision of ofe and runner), AC-9 (issuer recorded before
-  // the start), a key for an issuer the settings no longer give is replaced before the first start
+  // the start), AC-11 (another issuer refused), a key of another issuer before the first start
 
   @Test
   void upRecordsTheIssuerBeforeTheOfeStartsAndLabelsOfeAndRunnerWithOneRevision() throws Exception {
@@ -312,6 +321,14 @@ class StackCommandsTest {
     allReady();
     commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
 
+    // the key setup made for port 443 belongs to another issuer: nothing starts until it is new
+    assertThat(run("up")).isEqualTo(2);
+    assertThat(err.toString())
+        .contains("ERROR ISSUER_KEY_MISMATCH", "https://ofe.localhost/", "delete secrets/");
+    assertThat(commands.calls).isEmpty();
+    assertThat(IssuerRecord.exists(folder)).isFalse();
+    newIssuerKey(folder);
+
     assertThat(run("up")).as(err.toString()).isZero();
 
     String kid = OfeSigningKey.kid(key);
@@ -321,7 +338,6 @@ class StackCommandsTest {
     assertThat(record.kid()).isEqualTo(kid);
     assertThat(owners.owner(key)).isEqualTo(new FileOwners.Owner(10001, 10001));
     assertThat(err.toString())
-        .contains("WARNING ISSUER_KEY_UNUSED", "Wrote a new secrets/ofe-signing-key")
         .contains("Recorded the OFE's issuer https://ofe.localhost:18443/ and its key " + kid)
         .doesNotContain("\"d\"");
     assertThat(out.toString())
@@ -344,7 +360,7 @@ class StackCommandsTest {
     assertThat(run("up")).as(err.toString()).isZero();
     assertThat(Files.readAllBytes(folder.resolve(IssuerRecord.FILE))).isEqualTo(recorded);
     assertThat(OfeSigningKey.kid(key)).isEqualTo(kid);
-    assertThat(err.toString()).doesNotContain("Recorded", "ISSUER_KEY_UNUSED");
+    assertThat(err.toString()).doesNotContain("Recorded");
     String second =
         commands
             .environments

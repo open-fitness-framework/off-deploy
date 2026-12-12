@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.cli.folder.DeploymentFolder;
@@ -99,21 +97,6 @@ final class UpCommand extends StackCommand {
     Path folder = environment.folder();
     if (IssuerRecord.exists(folder)) {
       return null;
-    }
-    List<Finding> findings = new ArrayList<>();
-    String replaced =
-        OfeRegistration.replaceUnusedKey(
-            folder,
-            environment.values(),
-            context.random(),
-            context.clock().instant(),
-            context.tools(),
-            findings);
-    if (!findings.isEmpty()) {
-      return findings.getFirst();
-    }
-    if (replaced != null) {
-      context.err().println("Wrote " + replaced + ".");
     }
     String issuer = OfeRegistration.issuer(environment.values());
     String kid;

@@ -328,6 +328,27 @@ class StackIT {
     setEnv("HTTPS_PORT", Integer.toString(HTTPS));
     setEnv("OPERATOR_NAME", "E2E Operator");
 
+    // PROJ-7: the key setup made for port 443 names another issuer; check refuses it until the
+    // operator deletes it and setup generates one for the new port
+    Result mismatch = offDeploy("check");
+    assertThat(mismatch.code()).as(mismatch.toString()).isEqualTo(2);
+    assertThat(mismatch.err()).contains("ISSUER_KEY_MISMATCH");
+    Result removed =
+        docker(
+            "run",
+            "--rm",
+            "--user",
+            "0:0",
+            "--entrypoint",
+            "rm",
+            "--mount",
+            "type=bind,source=" + FOLDER + ",target=/f",
+            image,
+            "/f/secrets/ofe-signing-key");
+    assertThat(removed.code()).as(removed.toString()).isZero();
+    Result rekeyed = offDeploy("setup");
+    assertThat(rekeyed.code()).as(rekeyed.toString()).isZero();
+
     Result publisher =
         offDeploy(
             "client", "add", "publisher", "--roles", "ofc:publish", "--label", "E2E", "--json");
@@ -368,10 +389,8 @@ class StackIT {
             "job API not available in local mode yet: the OFE cannot verify the token server's"
                 + " keys");
 
-    // PROJ-7 AC-9: the key setup made for port 443 is replaced before the OFE's first start, and
-    // the issuer and kid are recorded in the folder
-    assertThat(up.err())
-        .contains("Wrote a new secrets/ofe-signing-key", "Recorded the OFE's issuer");
+    // PROJ-7 AC-9: the issuer and kid are recorded in the folder before the OFE's first start
+    assertThat(up.err()).contains("Recorded the OFE's issuer");
     String record = Files.readString(FOLDER.resolve("ofe-issuer.yaml"));
     assertThat(record).contains("issuer: \"" + OFE + "/\"", "kid: \"" + OFE + "/#key-");
 
