@@ -11,7 +11,7 @@ Next free ID: PROJ-15
 | PROJ-3 | Health check | Platform | Done | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Token server: accounts, client-credentials endpoint, minting, two-phase key rotation | Product | Done | [PROJ-4-token-server](PROJ-4-token-server/) |
 | PROJ-5 | Deployment folder: host wrapper, `setup` and `check`, settings and secrets registry, release reference, host checks | Product | Done | [PROJ-5-deployment-folder](PROJ-5-deployment-folder/) |
-| PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, file or S3 storage, domain and local mode at the edge, `up`/`down`/`logs`/`status`, `secret set`, metrics profile | Product | Planned | [PROJ-6-compose-stack](PROJ-6-compose-stack/) |
+| PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, file or S3 storage, domain and local mode at the edge, `up`/`down`/`logs`/`status`, `secret set`, metrics profile | Product | Done | [PROJ-6-compose-stack](PROJ-6-compose-stack/) |
 | PROJ-7 | OFE and runner in the stack: token wiring, publishing to the OFC, OFE token refresh | Product | Roadmap | |
 | PROJ-8 | Local mode for the OFE: trusting Caddy's internal CA | Product | Roadmap | |
 | PROJ-9 | Check packs: install, remove, list | Product | Roadmap | |
