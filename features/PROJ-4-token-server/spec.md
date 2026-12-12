@@ -62,7 +62,7 @@
 - [ ] AC-23: Given any command or request, then no client secret (except the one-time print of AC-3 and AC-5), hash, private key or token (except `token mint` on stdout and the `/token` response) appears on stdout, stderr or in the log.
 
 **Load**
-- [ ] AC-24: Given the token server in the CI test environment with its limits of 256 MB and 0.25 vCPU and 100 accounts, when 20 clients send 1,000 `/token` requests in all at the same time, then every request succeeds, the 95th percentile of the response time is at most 500 ms (measured at the client) and the container is not restarted.
+- [ ] AC-24: Given the token server in the CI test environment with its limits of 256 MB and 0.5 vCPU and 100 accounts, when 20 clients send 1,000 `/token` requests in all at the same time, then every request succeeds, the 95th percentile of the response time is at most 500 ms (measured at the client) and the container is not restarted.
 
 ## Edge Cases
 - EC-1: The host clock jumps back after a rotation → the server keeps signing with the key it used last until the next key's 10 minutes have passed by the new clock; no key is used before it was published.
@@ -76,7 +76,7 @@
 
 ## Load and limits
 - **Expected load:** up to 100 accounts per stack; each active client asks for a token about every 15 minutes, so well under one request per second on average, with bursts when many CI jobs start together.
-- **Limits:** AC-24 (20 concurrent clients, p95 ≤ 500 ms within 256 MB and 0.25 vCPU).
+- **Limits:** AC-24 (20 concurrent clients, p95 ≤ 500 ms within 256 MB and 0.5 vCPU). The token server's CPU limit is 0.5 vCPU in `docs/operations.md`, the bundle and the CI test environment; the build changes all three.
 
 ## Technical Constraints
 - None beyond `docs/stack.md` and the services' token contract (their `docs/operations.md`, sections 6 and 8). This spec replaces the decision record `PROJ-2-token-key-file-format`, because two-phase rotation needs a next key and per-key times: the build writes a new record for the key file and sets the old one to "replaced by <file>".
@@ -107,6 +107,9 @@
 - **Files read per request, no grace period** (2026-12-11): changes apply on the next request; an invalid file stops token issuing until fixed (EC-3); `off-deploy check` validates before an operator relies on a change.
   - Rejected: keeping the last valid content for 60 s, because it adds state for a hand-editing case `check` already covers.
 
+- **Token server CPU limit raised to 0.5 vCPU** (2026-12-12): the first build met every criterion except AC-24, where CI measured p95 507 ms under 0.25 vCPU (p50 about 300 ms, so no margin). Half a vCPU costs nothing noticeable on the 4-vCPU minimum host and keeps the burst test meaningful.
+  - Rejected: keeping 0.25 vCPU and optimising the token path only (no margin even if it passes once); fewer concurrent clients or p95 ≤ 1 s (weaker proof for a burst of CI jobs); moving AC-24 into a feature of its own (a whole handover for one figure).
+
 ## Accepted cost drivers
 - AC-16 to AC-19 "two-phase rotation" (dominant): kept, because it makes the PRD's "a key rotation causes no `401`" true (2026-12-11).
-- AC-24 "load test within 256 MB and 0.25 vCPU" (notable): kept with p95 ≤ 500 ms, because it is the only proof that the token server's sizing in `docs/operations.md` holds (2026-12-11).
+- AC-24 "load test within 256 MB and 0.5 vCPU" (notable): kept with p95 ≤ 500 ms, because it is the only proof that the token server's sizing in `docs/operations.md` holds (2026-12-11).
