@@ -1,15 +1,15 @@
 # QA Report: PROJ-4 Token Server (#14)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-11 · **Commit:** `d1990a0` (plus the docs line for EC-7 in this commit)
+**Tested on:** 2026-12-11, AC-24 again on 2026-12-12 after the acceptance · **Commit:** `d1990a0` (plus the docs line for EC-7 in this commit); AC-24 rework on the commit of this update
 
 ## Result
-**Production-ready:** Yes, with one limit of the test environment: the factory job has no Docker daemon and does not run as root. AC-24 is therefore measured here on one CPU core instead of the container limit of 0.25 vCPU; the CI test environment runs the same load test with the real limits on every pull request. The chown to `10001:10001` is exercised through the owner fake of PROJ-5 and, by hand, as the warning path for a non-root user.
-- Acceptance criteria: 24 of 24 passed (AC-24 locally on one core; the measurement under 0.25 vCPU is the CI run)
-- Bugs: Critical 0 · High 1 (fixed) · Medium 0 · Low 1 (fixed)
+**Production-ready:** Yes, with one limit of the test environment: the factory job has no Docker daemon and does not run as root. AC-24 is therefore measured here under an emulated quota of 0.25 vCPU (see "Measured limits"); the CI test environment runs the same load test with the real container limits on every pull request, and that run is the proof. The chown to `10001:10001` is exercised through the owner fake of PROJ-5 and, by hand, as the warning path for a non-root user.
+- Acceptance criteria: 24 of 24 passed (AC-24 here under an emulated 0.25 vCPU quota; the measurement with the real limit is the CI run)
+- Bugs: Critical 0 · High 2 (fixed) · Medium 0 · Low 1 (fixed)
 
 ## How it was tested
-- **Unit and component tests** (`./mvnw -B verify`): token module 117 tests (`AccountsTest`, `ClientSecretsTest`, `SigningKeysTest`, `TokensTest` verifying with Nimbus JOSE+JWT, `TokenEndpointTest` against a started server with a test clock, `RotationWithoutRefusalTest`, the health tests of PROJ-3), CLI module 80 tests (`ClientCommandsTest`, `MainTest`, `FolderCommandsTest`, the folder tests of PROJ-5). Coverage gates met in both modules.
+- **Unit and component tests** (`./mvnw -B verify`): token module 118 tests (`AccountsTest`, `ClientSecretsTest`, `SigningKeysTest`, `TokensTest` verifying with Nimbus JOSE+JWT, `TokenEndpointTest` against a started server with a test clock, `RotationWithoutRefusalTest`, the health tests of PROJ-3), CLI module 80 tests (`ClientCommandsTest`, `MainTest`, `FolderCommandsTest`, the folder tests of PROJ-5). Coverage gates met in both modules.
 - **E2E tests** (`off-deploy-e2e`, run in CI against the built image in `deploy/compose.test.yml`): `TokenEndpointIT` (body and HTTP Basic credentials, the token verified with Nimbus against the published JWKS, refusals, grant and scope errors) and `TokenLoadIT` (AC-24). Run here against the built JAR as a local token server with the test files of `deploy/test/`: 7 of 7 green (`TokenEndpointIT`, `TokenLoadIT`, `TokenServerIT`); `HealthIT` passed except the case that needs the second, broken server on port 8081, which only the CI environment starts.
 - **By hand** with the built JAR (`off-deploy-cli-…-all.jar`) in a hand-made deployment folder, as a non-root user, with a stand-in `docker` program that answers the release check like the folder's release: `client add|secret|remove|list`, `token mint`, `token rotate` (also `--emergency`, without `--yes`), `token serve` with and without its settings, and `curl` against `/token`, `/readyz`, `/health` and the JWKS while editing the files.
 
@@ -61,10 +61,11 @@
 - ✅ EC-8: a PROJ-2 key file is read (first key signs) and `check` accepts it; the first `rotate` writes the new format and keeps the previous key 24 h 60 s (`SigningKeysTest.proj2FormatIsReadAndTurnedIntoTheNewFormatOnRotate`).
 
 ## Measured Limits
-- ✅ AC-24 (here, one CPU core): 1,000 `/token` requests from 20 parallel clients over 100 accounts: 1,000 answered 200, p50 26 ms, **p95 45 ms** (limit 500 ms), max 75 ms; `/livez` 200 afterwards. · Method: `TokenLoadIT` against the built JAR started with `taskset -c 0 java -Xmx200m -XX:ActiveProcessorCount=1`, accounts and hashes from `deploy/test/`, secrets derived at test time, time per request measured at the client from send to the full answer, 20 warm-up requests before, one run (a first run of the same kind: p95 107 ms). · The limit of 0.25 vCPU cannot be set in this container; `deploy/compose.test.yml` runs the token server with `mem_limit: 256m` and `cpus: 0.25` and `TokenLoadIT` repeats the measurement in CI, where the test fails above 500 ms. The container has no restart policy there, so a crash would fail the final `/livez`.
+- ✅ AC-24 (here, emulated 0.25 vCPU): 1,000 `/token` requests from 20 parallel clients over 100 accounts: 1,000 answered 200, p50 99 ms, **p95 196 ms** (limit 500 ms), max 295 ms; `/livez` 200 afterwards. · Method: `TokenLoadIT` (with `TokenEndpointIT` and `TokenServerIT`, all green) against the built JAR started like the image (`-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1`, `-Xmx192m` for the 256 MB limit), pinned to one core with `taskset -c 0` and held to 25 ms of every 100 ms by a SIGSTOP/SIGCONT duty cycle from start to end, which is how a CFS quota of 0.25 vCPU throttles a busy process. Accounts and hashes from `deploy/test/`, secrets derived at test time, 20 warm-up requests before, time per request measured at the client. Three further runs with the same load generator: p95 189, 190 and 192 ms. · Calibration: the commit the acceptance measured (p95 507 ms in CI) gave p95 381 to 398 ms (p50 about 180 ms) in this emulation, so the emulation is somewhat milder than the CI runner; the new code halves p50 and p95 in the same setup. · `deploy/compose.test.yml` runs the token server with `mem_limit: 256m` and `cpus: 0.25`, and `TokenLoadIT` repeats the measurement in CI, where the test fails above 500 ms. The container has no restart policy there, so a crash would fail the final `/livez`.
 
 ## Bugs
 - **B-1 (High, fixed):** with one CPU (what the JVM sees under 0.25 vCPU) the server stopped answering after the first requests. Javalin's all-virtual thread pool ran Jetty's selector on a virtual thread, which pinned the only carrier in `epoll`. Steps: start the token server with `-XX:ActiveProcessorCount=1`, send a few requests to `/token`, then `/livez` → time-out. Fixed: Jetty's selector and acceptor now run on a small platform-thread pool, requests on virtual threads; the load test above passes on one core.
+- **B-3 (High, fixed, found by the acceptance):** in the CI test environment (0.25 vCPU) the load test measured p95 507 ms. Cause: in the first burst the JVM spent more CPU time on JIT compiling (C2 for Jetty, Javalin and the EC arithmetic) than on the requests, all within the same quota; server CPU was about 2.6 ms per request against about 0.8 ms once compiled. Fixed: the image runs the JVM with only the C1 compiler (`-XX:TieredStopAtLevel=1`), and `token serve` warms up its token path (minting with a throw-away in-memory key before it listens, then 200 refused requests to its own `/token`); about 1.3 ms per request in the first burst, p95 196 ms in the emulation above. `TokenServerTest.warmUpAtStartLeavesNoLogLineTokenOrKey` checks that the warm-up leaves no log line, no token and no published key.
 - **B-2 (Low, fixed):** `client remove` without `--yes` said held tokens stay valid "at most 15 minutes"; minted tokens may last 24 hours. The message now names both.
 
 ## Security
@@ -75,5 +76,5 @@
 - No findings open.
 
 ## Automated Tests
-- Unit: token module 117, CLI module 80, all green with coverage gates.
+- Unit: token module 118, CLI module 80, all green with coverage gates.
 - E2E: `TokenEndpointIT` (4), `TokenLoadIT` (1), plus the existing `TokenServerIT` and `HealthIT`; they run in CI against the built image.
