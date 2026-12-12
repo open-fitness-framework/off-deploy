@@ -168,13 +168,9 @@ public final class FolderAccess {
     }
     Map<Audience, String> audiences = new EnumMap<>(Audience.class);
     for (Audience audience : Audience.values()) {
-      audiences.put(audience, url(hosts, audience.id()));
+      audiences.put(audience, StackRegistration.publicUrl(hosts, audience.id(), all));
     }
-    return new TokenSettings(url(hosts, "auth"), audiences, org);
-  }
-
-  private static String url(HostNames hosts, String service) {
-    return "https://" + hosts.hosts().get(service) + "/";
+    return new TokenSettings(StackRegistration.publicUrl(hosts, "auth", all), audiences, org);
   }
 
   /**

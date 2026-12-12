@@ -5,26 +5,32 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A secret file in the deployment folder's {@code secrets/}, registered by the feature that needs
- * it. {@code setup} generates it once when it is missing and never changes it; {@code check} checks
- * its type, mode and owner without reading it.
+ * it. A generated secret is created once by {@code setup} when it is missing and never changed. A
+ * secret provided by the operator has no generator: {@code setup} never creates it, {@code
+ * off-deploy secret set} writes it, and it may be required only when a setting has a certain value.
+ * {@code check} checks type, mode and owner without reading it.
  *
  * @param fileName the file name inside {@code secrets/}
  * @param description what it is for
- * @param generator creates the content
+ * @param generator creates the content, or null for a secret the operator provides
  * @param mode the file mode
  * @param uid the owner's user id
  * @param gid the owner's group id
+ * @param requiredWhen for a secret the operator provides: the setting value that requires it, or
+ *     null if it is always required
  */
 public record Secret(
     String fileName,
     String description,
-    Generator generator,
+    @Nullable Generator generator,
     Set<PosixFilePermission> mode,
     int uid,
-    int gid) {
+    int gid,
+    @Nullable Requirement requiredWhen) {
 
   /** The user and group every OFF service runs as. */
   public static final int SERVICE_USER = 10001;
@@ -47,8 +53,39 @@ public record Secret(
     byte[] generate(SecureRandom random);
   }
 
+  /**
+   * A setting value that makes a secret required.
+   *
+   * @param setting the setting's name
+   * @param value the value that requires the secret
+   */
+  public record Requirement(String setting, String value) {}
+
+  /**
+   * A generated secret that is always required.
+   *
+   * @param fileName the file name inside {@code secrets/}
+   * @param description what it is for
+   * @param generator creates the content
+   * @param mode the file mode
+   * @param uid the owner's user id
+   * @param gid the owner's group id
+   */
+  public Secret(
+      String fileName,
+      String description,
+      Generator generator,
+      Set<PosixFilePermission> mode,
+      int uid,
+      int gid) {
+    this(fileName, description, generator, mode, uid, gid, null);
+  }
+
   /** Checks the fields. */
   public Secret {
+    if (generator != null && requiredWhen != null) {
+      throw new IllegalArgumentException("a generated secret is always required: " + fileName);
+    }
     if (!FILE_NAME.matcher(fileName).matches()) {
       throw new IllegalArgumentException("not a valid secret file name: " + fileName);
     }
@@ -68,6 +105,51 @@ public record Secret(
    */
   public static Secret forServices(String fileName, String description, Generator generator) {
     return new Secret(fileName, description, generator, PRIVATE, SERVICE_USER, SERVICE_USER);
+  }
+
+  /**
+   * A secret the operator provides through {@code off-deploy secret set}, read by an OFF service:
+   * mode {@code 0600}, owner {@code 10001:10001}, never generated.
+   *
+   * @param fileName the file name inside {@code secrets/}
+   * @param description what it is for
+   * @param requiredWhen the setting value that requires it, or null if always required
+   * @return the secret
+   */
+  public static Secret fromOperator(
+      String fileName, String description, @Nullable Requirement requiredWhen) {
+    return new Secret(
+        fileName, description, null, PRIVATE, SERVICE_USER, SERVICE_USER, requiredWhen);
+  }
+
+  /**
+   * Whether {@code setup} generates this secret.
+   *
+   * @return true if it has a generator
+   */
+  public boolean generated() {
+    return generator != null;
+  }
+
+  /**
+   * Whether the folder needs this secret with these settings.
+   *
+   * @param values the settings' values, empty when unset
+   * @return true if it must exist
+   */
+  public boolean requiredBy(java.util.Map<String, String> values) {
+    Requirement requirement = requiredWhen;
+    return requirement == null
+        || requirement.value().equals(values.getOrDefault(requirement.setting(), ""));
+  }
+
+  /**
+   * The command that sets this secret, for messages.
+   *
+   * @return {@code off-deploy secret set <name>}
+   */
+  public String setCommand() {
+    return "off-deploy secret set " + fileName;
   }
 
   /**
