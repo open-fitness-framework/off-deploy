@@ -13,8 +13,10 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
@@ -648,14 +650,34 @@ class StackIT {
     assertThat(inspect("runner", "{{json .HostConfig.SecurityOpt}}"))
         .contains("no-new-privileges:true");
     assertThat(inspect("runner", "{{json .HostConfig.Tmpfs}}")).isIn("null", "{}");
-    List<String> settings = new ArrayList<>();
+    // the image's own ENV defaults (e.g. OFE_DATA_DIR) are not settings of the bundle;
+    // beyond them, the bundle sets only the two settings the OFE permits for the runner
+    Result image =
+        docker(
+            "image",
+            "inspect",
+            "--format",
+            "{{json .Config.Env}}",
+            inspect("runner", "{{.Image}}"));
+    assertThat(image.code()).as(image.toString()).isZero();
+    Set<String> defaults = new HashSet<>();
+    for (JsonNode variable : JSON.readTree(image.out().strip())) {
+      defaults.add(variable.asString());
+    }
+    List<String> names = new ArrayList<>();
+    List<String> beyondImage = new ArrayList<>();
     for (JsonNode variable : JSON.readTree(inspect("runner", "{{json .Config.Env}}"))) {
-      String name = variable.asString().split("=", 2)[0];
+      String entry = variable.asString();
+      String name = entry.split("=", 2)[0];
       if (name.startsWith("OFE_")) {
-        settings.add(name);
+        names.add(name);
+        if (!defaults.contains(entry)) {
+          beyondImage.add(name);
+        }
       }
     }
-    assertThat(settings).containsExactlyInAnyOrder("OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP");
+    assertThat(names).contains("OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP");
+    assertThat(beyondImage).isSubsetOf("OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP");
     for (String service : List.of("runner", "ofe")) {
       JsonNode jobs = null;
       for (JsonNode mount : JSON.readTree(inspect(service, "{{json .Mounts}}"))) {
