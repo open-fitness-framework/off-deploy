@@ -52,7 +52,7 @@
 - [ ] AC-12: Given PROJ-5's registry, then `setup` adds the reserved account `ofe` (role `ofc:publish`, org `STACK_ORG`) to `accounts.yaml` and generates its client secret `secrets/ofe-client-secret` (mode `0600`, owner `10001:10001`) with its hash in `secrets/client-secrets`, in a new folder and in an existing one.
 - [ ] AC-13: Given a running stack, then `token-refresh` has written an `ofc:publish` token for the OFC, obtained from the token server's `POST /token` with the client `ofe`, to the OFE's `OFE_OFC_TOKEN_FILE` through a temporary file and rename (mode `0600`, owner `10001:10001`); no other service mounts the file, and no token or secret appears in any log.
 - [ ] AC-14: Given `token-refresh` with a test clock, when 5 minutes have passed since it wrote the last token, then it gets a new token and replaces the file with it.
-- [ ] AC-15: Given a running stack, then the OFE's `/health` reports the component `ofc` up, its artifact set `published`, and the OFC lists the OFE's definitions (`GET v1/artifacts?id=` with the ids the OFE ships) owned by the organisation `STACK_ORG`.
+- [ ] AC-15: Given a running stack, then the OFE's `/health` reports the component `ofc` up, its artifact set `published`, and the OFC lists the OFE's definitions (`GET v1/artifacts?id=` with the ids the OFE ships), and `GET v1/publisher` with the token in the OFE's token file answers `publisher: true` and `sub` equal to `STACK_ORG`.
 - [ ] AC-16: Given `token-refresh` with a test clock and a token server that cannot be reached, then it keeps the last token file, logs one line per failed attempt without the secret, retries every 30 s, and writes a new token at the first attempt after the token server is reachable again.
 - [ ] AC-17: Given the reserved account, when `off-deploy client remove ofe`, `client secret ofe` or `client add ofe` runs, then it exits 2 with `ERROR CLIENT_RESERVED`; given `accounts.yaml` changes the account `ofe` (other roles, another org, `removed: true`), then `check` exits 2 naming it.
 
@@ -108,6 +108,8 @@
   - Rejected: reading the issuer from the reports in the OFE's data volume, because it couples off-deploy to the OFE's storage layout and needs a container with access to the volume; the record does not protect a folder copied without it until its next `up` (EC-9).
 - **The 5-minute refresh is proven with a test clock** (2026-12-12, cost-driver review): AC-14 and AC-16 in unit tests; the stack test checks that a valid token is there and that publishing works (AC-13, AC-15).
   - Rejected: measuring the refresh over 6 minutes in the stack test, because it adds about 6 minutes to every pull request.
+- **AC-15 checks the publisher, not the owner** (2026-12-12, pre-check before handover): the OFC 0.1.1 shows a publisher's `sub` only to the caller of `GET /v1/publisher`, never in the public lookup; since the first publisher of an id owns it, the definitions being there plus the OFE publishing as `STACK_ORG` proves the ownership.
+  - Rejected: checking the owner in the public lookup, which the OFC does not show.
 
 ## Accepted cost drivers
 - AC-15 "the OFE publishes its artifact set to the OFC, checked in the stack test" (notable): kept, because it is the only end-to-end proof that the token refresh, the token server and the OFC fit together (2026-12-12).
