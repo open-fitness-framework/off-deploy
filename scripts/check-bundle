@@ -1,0 +1,39 @@
+#!/bin/sh
+# Renders the Compose bundle the way the CLI passes it (base, s3 and metrics files) with every
+# variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
+# Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
+set -eu
+bundle=$(dirname "$0")/../off-deploy-cli/src/main/resources/bundle
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+: >"$work/empty.env"
+
+export OFF_DEPLOY_IMAGE=check STACK_NAME=check STACK_ORG=local
+export HTTP_PORT=8080 HTTPS_PORT=8443 OFF_DEPLOY_HTTPS_PORT_SUFFIX=:8443
+export PROXY_MEMORY=128M OFC_MEMORY=512M OVA_MEMORY=1G POSTGRES_MEMORY=1G TOKEN_SERVER_MEMORY=256M
+for service in ofc ova auth; do
+  upper=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
+  export "OFF_DEPLOY_HOST_$upper=$service.localhost"
+  export "OFF_DEPLOY_URL_$upper=https://$service.localhost:8443/"
+done
+export OFF_DEPLOY_ISSUER=https://auth.localhost:8443/
+export OFF_DEPLOY_AUDIENCE_OFE=https://ofe.localhost:8443/
+export OFF_DEPLOY_AUDIENCE_OFC=https://ofc.localhost:8443/
+export OFF_DEPLOY_AUDIENCE_OVA=https://ova.localhost:8443/
+export OFF_DEPLOY_CADDY_CERTIFICATES=local_certs OFF_DEPLOY_CA_FILE=/run/caddy-ca/root.crt
+export OFF_DEPLOY_WORK_DIR="$work" OFF_DEPLOY_S3_SECRET_REVISION=1
+export S3_ENDPOINT=http://minio:9000 S3_REGION=us-east-1 S3_BUCKET=check S3_ACCESS_KEY_ID=check
+export S3_PATH_STYLE=true
+
+render() {
+  docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
+    "$@" config -q 2>"$work/err" || { cat "$work/err" >&2; exit 1; }
+  if grep -q 'variable is not set' "$work/err"; then
+    cat "$work/err" >&2
+    exit 1
+  fi
+}
+
+render -f "$bundle/compose.yml"
+render -f "$bundle/compose.yml" -f "$bundle/compose.s3.yml" -f "$bundle/compose.metrics.yml"
+echo "bundle ok"
