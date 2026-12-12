@@ -130,7 +130,14 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
     || fail 4 "ERROR REGISTRY_UNREACHABLE: the image $image cannot be pulled (Docker's message is above). Check the reference and the network, then run the command again."
 fi
 
-exec docker run --rm --user 0:0 \
+# stdin goes to the container (secret set reads a pipe); a terminal gets one too, so that Ctrl-C
+# stops logs --follow.
+tty=
+if [ -t 0 ] && [ -t 1 ]; then
+  tty=--tty
+fi
+
+exec docker run --rm --interactive ${tty:+"$tty"} --user 0:0 \
   --mount "type=bind,\"source=$socket\",target=/var/run/docker.sock" \
   --mount "type=bind,\"source=$mount\",\"target=$mount\"" \
   --workdir "$mount" \

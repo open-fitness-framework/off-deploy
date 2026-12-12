@@ -1,0 +1,676 @@
+package org.openfitnessframework.off.deploy.cli.stack;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintWriter;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.deploy.cli.folder.DockerHost;
+import org.openfitnessframework.off.deploy.cli.folder.Finding;
+import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
+import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
+import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Runs the stack of one deployment folder with {@code docker compose}: up, down, logs, status, the
+ * internal CA's root certificate and the generated configuration.
+ */
+public final class Stack {
+
+  /** The services with {@code /readyz} and {@code /health} on port 8080, and their health token. */
+  public static final Map<String, String> SERVICES = services();
+
+  /** The services {@code logs} accepts. */
+  public static final List<String> LOG_SERVICES =
+      List.of("proxy", "postgres", "ofc", "ova", "token-server");
+
+  /** Where the proxy keeps its internal CA's root certificate. */
+  static final String ROOT_CERTIFICATE = "/data/caddy/pki/authorities/local/root.crt";
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final Duration SHORT = Duration.ofSeconds(60);
+  private static final Duration LONG = Duration.ofMinutes(30);
+  private static final Duration PROBE = Duration.ofSeconds(3);
+  private static final Duration HEALTH = Duration.ofSeconds(8);
+  private static final long POLL_MILLIS = 2000;
+  private static final int LOG_LINES = 20;
+
+  private final StackEnvironment environment;
+  private final StackTools tools;
+  private final FolderTools folderTools;
+  private final Path workDir;
+  private final PrintWriter out;
+  private final PrintWriter err;
+  private final Clock clock;
+
+  /**
+   * Creates the stack of one folder.
+   *
+   * @param environment the folder's environment
+   * @param tools Docker, the probe and standard input
+   * @param folderTools the Docker Engine as {@code check} sees it (the CLI's own image)
+   * @param workDir the CLI's working folder with the bundle files
+   * @param out results
+   * @param err progress and problems
+   * @param clock the clock for {@code --timeout}
+   */
+  public Stack(
+      StackEnvironment environment,
+      StackTools tools,
+      FolderTools folderTools,
+      Path workDir,
+      PrintWriter out,
+      PrintWriter err,
+      Clock clock) {
+    this.environment = environment;
+    this.tools = tools;
+    this.folderTools = folderTools;
+    this.workDir = workDir;
+    this.out = out;
+    this.err = err;
+    this.clock = clock;
+  }
+
+  private static Map<String, String> services() {
+    Map<String, String> services = new LinkedHashMap<>();
+    services.put("ofc", StackRegistration.OFC_HEALTH_TOKEN);
+    services.put("ova", StackRegistration.OVA_HEALTH_TOKEN);
+    services.put("token-server", "token-server-health-token");
+    return java.util.Collections.unmodifiableMap(services);
+  }
+
+  /**
+   * Writes the bundle files and the operator details into the working folder.
+   *
+   * @param environment the folder's environment
+   * @param workDir the working folder
+   * @throws IOException if they cannot be written
+   */
+  public static void writeBundle(StackEnvironment environment, Path workDir) throws IOException {
+    for (String file :
+        List.of(StackEnvironment.BASE, StackEnvironment.S3, StackEnvironment.METRICS)) {
+      try (InputStream in = Stack.class.getResourceAsStream("/bundle/" + file)) {
+        if (in == null) {
+          throw new IOException("the bundle file " + file + " is missing from the release");
+        }
+        Files.write(workDir.resolve(file), in.readAllBytes());
+      }
+    }
+    Files.writeString(workDir.resolve("empty.env"), "", StandardCharsets.UTF_8);
+    Files.writeString(
+        workDir.resolve(StackEnvironment.OPERATOR_ENV),
+        environment.operatorDetails(),
+        StandardCharsets.UTF_8);
+  }
+
+  /**
+   * The {@code docker compose} command line for this folder.
+   *
+   * @param arguments the Compose command and its arguments
+   * @return the command line
+   */
+  public List<String> compose(String... arguments) {
+    List<String> command = new ArrayList<>();
+    command.add("docker");
+    command.add("compose");
+    command.add("--project-name");
+    command.add(environment.project());
+    command.add("--project-directory");
+    command.add(environment.folder().toString());
+    command.add("--env-file");
+    command.add(workDir.resolve("empty.env").toString());
+    for (String file : environment.files()) {
+      command.add("-f");
+      command.add(workDir.resolve(file).toString());
+    }
+    Path override = environment.folder().resolve("compose.override.yml");
+    if (Files.isRegularFile(override)) {
+      command.add("-f");
+      command.add(override.toString());
+    }
+    command.addAll(List.of(arguments));
+    return command;
+  }
+
+  private ProcessRunner.Result run(Duration timeout, String... arguments) {
+    return tools.commands().run(compose(arguments), environment.variables(), timeout);
+  }
+
+  private ProcessRunner.Result docker(Duration timeout, String... arguments) {
+    List<String> command = new ArrayList<>();
+    command.add("docker");
+    command.addAll(List.of(arguments));
+    return tools.commands().run(command, Map.of(), timeout);
+  }
+
+  private int fail(Finding finding) {
+    err.println(finding.line() + ".");
+    err.flush();
+    return finding.exitCode();
+  }
+
+  private static Finding notReady(String code, String message) {
+    return new Finding(Finding.Level.ERROR, code, message, 1, false);
+  }
+
+  static String lastLines(String text, int count) {
+    String[] lines = text.strip().split("\n", -1);
+    int from = Math.max(0, lines.length - count);
+    return String.join("\n", java.util.Arrays.asList(lines).subList(from, lines.length));
+  }
+
+  static String firstLine(String text) {
+    String stripped = text.strip();
+    int end = stripped.indexOf('\n');
+    return end < 0 ? stripped : stripped.substring(0, end).strip();
+  }
+
+  // up
+
+  /**
+   * Pulls, migrates, starts and waits for readiness. {@code check} has run before.
+   *
+   * @param timeout how long to wait for readiness
+   * @return the exit code
+   */
+  public int up(Duration timeout) {
+    Instant start = clock.instant();
+    Finding ports = portsInUse();
+    if (ports != null) {
+      return fail(ports);
+    }
+    err.println("Pulling the images that are missing…");
+    err.flush();
+    ProcessRunner.Result pulled = run(LONG, "pull", "--quiet", "--policy", "missing");
+    if (pulled.exitCode() != 0) {
+      return fail(
+          Finding.unreachable(
+              "REGISTRY_UNREACHABLE",
+              "the stack's images cannot be pulled ("
+                  + firstLine(pulled.err() + "\n" + pulled.out())
+                  + "). Check the network and the registry, then run off-deploy up again"));
+    }
+    for (String step : List.of("ofc-blobs-init", "ofc-migrate", "ova-migrate")) {
+      err.println("Running " + step + "…");
+      err.flush();
+      ProcessRunner.Result result = run(LONG, "run", "--rm", "-T", step);
+      if (result.exitCode() != 0) {
+        return stepFailed(step, result);
+      }
+    }
+    err.println("Starting the stack…");
+    err.flush();
+    ProcessRunner.Result started = run(LONG, "up", "--detach", "--remove-orphans");
+    if (started.exitCode() != 0) {
+      err.println(lastLines(started.err() + "\n" + started.out(), LOG_LINES));
+      return fail(
+          notReady(
+              "STACK_NOT_STARTED",
+              "docker compose up failed (the lines above). Fix the cause and run off-deploy up"
+                  + " again"));
+    }
+    if (environment.local()) {
+      ProcessRunner.Result exported = run(Duration.ofMinutes(3), "run", "--rm", "-T", "ca-export");
+      if (exported.exitCode() != 0) {
+        err.println(
+            "WARNING CA_NOT_EXPORTED: the proxy's internal root certificate could not be copied for"
+                + " the token server ("
+                + firstLine(exported.err())
+                + "); its jwks-published check stays down until the next off-deploy up.");
+      }
+    }
+    Finding joined = joinNetwork();
+    if (joined != null) {
+      return fail(joined);
+    }
+    Instant deadline = start.plus(timeout);
+    List<String> waiting = notReady();
+    while (!waiting.isEmpty()) {
+      if (!clock.instant().isBefore(deadline)) {
+        return fail(
+            notReady(
+                "NOT_READY",
+                String.join(", ", waiting)
+                    + (waiting.size() == 1 ? " is" : " are")
+                    + " not ready after "
+                    + describe(timeout)
+                    + ". See off-deploy status and off-deploy logs <service>"));
+      }
+      try {
+        tools.sleeper().sleep(POLL_MILLIS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return fail(notReady("NOT_READY", "interrupted while waiting for the stack"));
+      }
+      waiting = notReady();
+    }
+    out.println("The stack is ready.");
+    out.println(String.format("%-14s %s", "Catalogue", environment.url("ofc")));
+    out.println(String.format("%-14s %s", "Evaluator", environment.url("ova")));
+    out.println(String.format("%-14s %stoken", "Token endpoint", environment.url("auth")));
+    out.println(String.format("%-14s %s.well-known/jwks.json", "JWKS", environment.url("auth")));
+    if (environment.local()) {
+      out.println(
+          "Local mode: trust the certificates with off-deploy ca (see the operator guide).");
+    }
+    out.flush();
+    return 0;
+  }
+
+  private static String describe(Duration timeout) {
+    long seconds = timeout.toSeconds();
+    return seconds % 60 == 0 ? seconds / 60 + " min" : seconds + " s";
+  }
+
+  private int stepFailed(String step, ProcessRunner.Result result) {
+    Map<String, ServiceState> states = states();
+    ServiceState postgres = states.get("postgres");
+    if (!step.equals("ofc-blobs-init") && (postgres == null || !postgres.healthy())) {
+      ProcessRunner.Result logs = run(SHORT, "logs", "--no-color", "--tail", "20", "postgres");
+      err.println(lastLines(logs.out() + "\n" + logs.err(), LOG_LINES));
+      return fail(
+          notReady(
+              "DATABASE_NOT_READY",
+              "PostgreSQL did not become ready, so "
+                  + step
+                  + " did not run and nothing was started (its last log lines are above; a volume"
+                  + " made by another PostgreSQL major version is never converted). Fix the cause"
+                  + " and run off-deploy up again"));
+    }
+    err.println(lastLines(result.out() + "\n" + result.err(), LOG_LINES));
+    return fail(
+        notReady(
+            step.endsWith("-migrate") ? "MIGRATION_FAILED" : "STEP_FAILED",
+            step
+                + " failed with exit code "
+                + result.exitCode()
+                + " (its last lines are above), so no service was started or changed. Fix the"
+                + " cause and run off-deploy up again"));
+  }
+
+  /** A port the stack needs that something else holds (EC-1). */
+  private @Nullable Finding portsInUse() {
+    String image;
+    try {
+      DockerHost.SelfImage self = folderTools.docker().self();
+      if (self == null) {
+        return null;
+      }
+      image = self.id();
+    } catch (DockerHost.DockerException e) {
+      return null;
+    }
+    ProcessRunner.Result proxy =
+        docker(
+            SHORT,
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=" + environment.project(),
+            "--filter",
+            "label=com.docker.compose.service=proxy",
+            "--format",
+            "{{.Ports}}");
+    String held = proxy.exitCode() == 0 ? proxy.out() : "";
+    for (String name : List.of(StackRegistration.HTTP_PORT, StackRegistration.HTTPS_PORT)) {
+      String port = environment.values().getOrDefault(name, "");
+      if (port.isEmpty() || held.contains(":" + port + "->")) {
+        continue;
+      }
+      ProcessRunner.Result probe =
+          docker(
+              SHORT, "run", "--rm", "--publish", port + ":" + port, "--entrypoint", "true", image);
+      String message = probe.err();
+      if (probe.exitCode() != 0
+          && (message.contains("already in use") || message.contains("already allocated"))) {
+        return Finding.error(
+            "PORT_IN_USE",
+            name
+                + " is "
+                + port
+                + ", but that port is already in use on this host, so nothing was started. Stop"
+                + " what uses it, or set another "
+                + name
+                + " in .env (local mode only)");
+      }
+    }
+    return null;
+  }
+
+  /** Joins this command's container to the stack's private network. */
+  private @Nullable Finding joinNetwork() {
+    String self = tools.hostname();
+    if (self == null || self.isBlank()) {
+      return Finding.unreachable(
+          "STACK_UNREACHABLE",
+          "this command does not run in a container, so it cannot reach the stack's private"
+              + " network. Run it through the off-deploy wrapper");
+    }
+    ProcessRunner.Result joined = docker(SHORT, "network", "connect", environment.network(), self);
+    String message = joined.err() + joined.out();
+    if (joined.exitCode() != 0 && !message.contains("already exists")) {
+      return Finding.unreachable(
+          "STACK_UNREACHABLE",
+          "the stack's network "
+              + environment.network()
+              + " cannot be joined ("
+              + firstLine(message)
+              + "). Start the stack with off-deploy up");
+    }
+    return null;
+  }
+
+  /** The state of a service's container, from {@code docker compose ps}. */
+  record ServiceState(String state, String health, int exitCode) {
+    boolean running() {
+      return state.equals("running");
+    }
+
+    boolean healthy() {
+      return running() && (health.isEmpty() || health.equals("healthy"));
+    }
+  }
+
+  Map<String, ServiceState> states() {
+    ProcessRunner.Result listed = run(SHORT, "ps", "--all", "--format", "json");
+    Map<String, ServiceState> states = new LinkedHashMap<>();
+    if (listed.exitCode() != 0) {
+      return states;
+    }
+    String text = listed.out().strip();
+    List<JsonNode> entries = new ArrayList<>();
+    try {
+      if (text.startsWith("[")) {
+        JSON.readTree(text).forEach(entries::add);
+      } else {
+        for (String line : text.split("\n", -1)) {
+          if (!line.isBlank()) {
+            entries.add(JSON.readTree(line));
+          }
+        }
+      }
+    } catch (JacksonException e) {
+      return states;
+    }
+    for (JsonNode entry : entries) {
+      states.put(
+          entry.path("Service").asString(""),
+          new ServiceState(
+              entry.path("State").asString(""),
+              entry.path("Health").asString(""),
+              entry.path("ExitCode").asInt(0)));
+    }
+    return states;
+  }
+
+  private List<String> notReady() {
+    List<String> waiting = new ArrayList<>();
+    Map<String, ServiceState> states = states();
+    for (String service : List.of("proxy", "postgres")) {
+      ServiceState state = states.get(service);
+      if (state == null || !state.healthy()) {
+        waiting.add(service);
+      }
+    }
+    for (String service : SERVICES.keySet()) {
+      try {
+        ServiceProbe.Response response =
+            tools.probe().get(URI.create("http://" + service + ":8080/readyz"), null, PROBE);
+        if (response.status() != 200) {
+          waiting.add(service);
+        }
+      } catch (IOException e) {
+        waiting.add(service);
+      }
+    }
+    return waiting;
+  }
+
+  // down, logs, config, ca
+
+  /**
+   * Stops and removes the stack's containers; volumes and the folder stay.
+   *
+   * @return the exit code
+   */
+  public int down() {
+    int code =
+        tools.commands().attach(compose("down", "--remove-orphans"), environment.variables());
+    if (code != 0) {
+      return fail(
+          Finding.unreachable(
+              "DOCKER_FAILED",
+              "docker compose down failed (its message is above). Check the Docker Engine and run"
+                  + " off-deploy down again"));
+    }
+    out.println(
+        "The stack is down. Its volumes and this folder are kept; off-deploy up starts it.");
+    out.flush();
+    return 0;
+  }
+
+  /**
+   * Shows the log lines Docker keeps.
+   *
+   * @param service one service, or null for all
+   * @param follow whether to follow
+   * @param tail the number of lines from the end, or null for all
+   * @return the exit code
+   */
+  public int logs(@Nullable String service, boolean follow, @Nullable Integer tail) {
+    List<String> arguments = new ArrayList<>(List.of("logs", "--no-color"));
+    if (follow) {
+      arguments.add("--follow");
+    }
+    if (tail != null) {
+      arguments.add("--tail");
+      arguments.add(Integer.toString(tail));
+    }
+    if (service != null) {
+      arguments.add("--no-log-prefix");
+      arguments.add(service);
+    }
+    out.flush();
+    int code =
+        tools.commands().attach(compose(arguments.toArray(String[]::new)), environment.variables());
+    return code == 0 || code == 130
+        ? 0
+        : fail(
+            Finding.unreachable(
+                "DOCKER_FAILED",
+                "docker compose logs failed (its message is above). Check the Docker Engine"));
+  }
+
+  /**
+   * Prints the generated Compose configuration.
+   *
+   * @return the exit code
+   */
+  public int config() {
+    ProcessRunner.Result result = run(SHORT, "config");
+    if (result.exitCode() != 0) {
+      return fail(
+          Finding.error(
+              "CONFIG_INVALID",
+              "the stack's configuration cannot be generated ("
+                  + firstLine(result.err())
+                  + "). Run off-deploy check and fix what it reports"));
+    }
+    out.print(result.out());
+    out.flush();
+    return 0;
+  }
+
+  /**
+   * Prints the proxy's internal root certificate (local mode).
+   *
+   * @return the exit code
+   */
+  public int ca() {
+    if (!environment.local()) {
+      return fail(
+          Finding.error(
+              "CA_NOT_USED",
+              "MODE=domain uses public certificates from an ACME CA, which browsers already"
+                  + " trust; there is no internal CA to print"));
+    }
+    ProcessRunner.Result result = run(SHORT, "exec", "-T", "proxy", "cat", ROOT_CERTIFICATE);
+    if (result.exitCode() != 0 || !result.out().contains("BEGIN CERTIFICATE")) {
+      return fail(
+          notReady(
+              "STACK_NOT_RUNNING",
+              "the proxy does not run or has no internal CA yet. Run off-deploy up first"));
+    }
+    out.print(result.out());
+    out.flush();
+    return 0;
+  }
+
+  // status
+
+  /** What one service's {@code /health} said. */
+  record ServiceHealth(
+      String service, boolean reachable, String status, String detail, JsonNode checks) {}
+
+  /**
+   * Prints every component of every service's {@code /health}.
+   *
+   * @param json whether to print one JSON document
+   * @return 0 when all are up or degraded, 1 when a critical component is down, 4 when a service
+   *     cannot be reached
+   */
+  public int status(boolean json) {
+    Finding joined = joinNetwork();
+    List<ServiceHealth> results = new ArrayList<>();
+    for (Map.Entry<String, String> service : SERVICES.entrySet()) {
+      results.add(
+          joined == null
+              ? health(service.getKey(), service.getValue())
+              : new ServiceHealth(
+                  service.getKey(),
+                  false,
+                  "unreachable",
+                  joined.message(),
+                  JSON.createObjectNode()));
+    }
+    int code = 0;
+    for (ServiceHealth result : results) {
+      if (!result.reachable()) {
+        code = 4;
+      } else if (result.status().equals("down") && code == 0) {
+        code = 1;
+      }
+    }
+    if (json) {
+      Map<String, Object> document = new LinkedHashMap<>();
+      document.put("exitCode", code);
+      List<Map<String, Object>> services = new ArrayList<>();
+      for (ServiceHealth result : results) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("service", result.service());
+        entry.put("reachable", result.reachable());
+        entry.put("status", result.status());
+        if (!result.detail().isEmpty()) {
+          entry.put("detail", result.detail());
+        }
+        entry.put("checks", result.checks());
+        services.add(entry);
+      }
+      document.put("services", services);
+      out.println(JSON.writeValueAsString(document));
+    } else {
+      out.println(
+          String.format(
+              "%-13s %-16s %-11s %-8s %s", "SERVICE", "COMPONENT", "STATUS", "CRITICAL", "DETAIL"));
+      for (ServiceHealth result : results) {
+        out.println(
+            String.format(
+                "%-13s %-16s %-11s %-8s %s",
+                result.service(), "(service)", result.status(), "", result.detail()));
+        for (Map.Entry<String, JsonNode> check : result.checks().properties()) {
+          JsonNode value = check.getValue();
+          String detail =
+              value.has("latencyMs")
+                  ? value.path("latencyMs").asString("") + " ms"
+                  : value.path("error").asString("");
+          out.println(
+              String.format(
+                  "%-13s %-16s %-11s %-8s %s",
+                  result.service(),
+                  check.getKey(),
+                  value.path("status").asString(""),
+                  value.path("critical").asBoolean(false) ? "yes" : "no",
+                  detail));
+        }
+      }
+    }
+    out.flush();
+    return code;
+  }
+
+  private ServiceHealth health(String service, String tokenFile) {
+    String token;
+    try {
+      token =
+          Files.readString(
+                  environment.folder().resolve("secrets").resolve(tokenFile),
+                  StandardCharsets.UTF_8)
+              .strip();
+    } catch (IOException e) {
+      return new ServiceHealth(
+          service,
+          false,
+          "unreachable",
+          "secrets/" + tokenFile + " cannot be read; run off-deploy check",
+          JSON.createObjectNode());
+    }
+    ServiceProbe.Response response;
+    try {
+      response = tools.probe().get(URI.create("http://" + service + ":8080/health"), token, HEALTH);
+    } catch (IOException e) {
+      return new ServiceHealth(
+          service, false, "unreachable", "does not answer", JSON.createObjectNode());
+    }
+    if (response.status() == 401) {
+      return new ServiceHealth(
+          service,
+          false,
+          "unreachable",
+          "refuses the health token in secrets/" + tokenFile + "; run off-deploy up",
+          JSON.createObjectNode());
+    }
+    try {
+      JsonNode body = JSON.readTree(response.body());
+      String status = body.path("status").asString("");
+      if (status.isEmpty()) {
+        throw new IllegalStateException("no status");
+      }
+      String version = body.path("version").asString("");
+      return new ServiceHealth(
+          service,
+          true,
+          status,
+          version.isEmpty() ? "" : "version " + version,
+          body.path("checks").isObject() ? body.path("checks") : JSON.createObjectNode());
+    } catch (JacksonException | IllegalStateException e) {
+      return new ServiceHealth(
+          service,
+          false,
+          "unreachable",
+          "answers HTTP " + response.status() + " without a health document",
+          JSON.createObjectNode());
+    }
+  }
+}

@@ -1,27 +1,230 @@
-# The Compose file of the stack. The CLI runs it with the deployment folder as the project directory,
-# so relative paths name files in the deployment folder. PROJ-3 adds the token server with its
-# healthcheck; PROJ-6 adds the proxy and the services around it, and the secrets the stack needs.
+# The Compose file of the stack (PROJ-6): proxy, PostgreSQL, OFC, OVA and token server.
+# The CLI runs it with the deployment folder as the project directory and STACK_NAME as the project
+# name, so relative paths name files in the deployment folder. It passes every setting of .env and the
+# values it derives from them (host names, public URLs, issuer and audiences: the OFF_DEPLOY_…
+# variables) as the environment of `docker compose`; nothing here is edited by an operator, who uses
+# settings and compose.override.yml instead. The CLI adds compose.s3.yml with OFC_BLOB_STORE=s3 and
+# compose.metrics.yml with METRICS=on.
+#
+# Only the proxy publishes ports. Every service is configured only through its documented settings
+# (the services' docs/operations.md). Secrets are files in secrets/ (mode 0600, owner 10001), mounted
+# one by one; the token server mounts secrets/ as a folder because `token rotate` replaces its key
+# file by renaming.
+
+x-logging: &logging
+  # Docker keeps the JSON log lines with rotation (docs/operations.md, section 8)
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-ofc-database: &ofc-database
+  OFC_DATABASE_URL: jdbc:postgresql://postgres:5432/ofc
+  OFC_DATABASE_USER: ofc
+  OFC_DATABASE_PASSWORD_FILE: /run/secrets/ofc-db-password
+
+x-ova-database: &ova-database
+  OVA_DATABASE_URL: jdbc:postgresql://postgres:5432/ova
+  OVA_DATABASE_USER: ova
+  OVA_DATABASE_PASSWORD_FILE: /run/secrets/ova-db-password
+
 services:
+  # The only service with published ports. It listens inside on the same port numbers as on the host
+  # and carries the public host names as aliases, so a public URL reaches it from inside the stack too.
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:?HTTP_PORT}:${HTTP_PORT:?HTTP_PORT}"
+      - "${HTTPS_PORT:?HTTPS_PORT}:${HTTPS_PORT:?HTTPS_PORT}"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        aliases:
+          - ${OFF_DEPLOY_HOST_OFC:?the CLI passes the OFC's host name}
+          - ${OFF_DEPLOY_HOST_OVA:?the CLI passes the OVA's host name}
+          - ${OFF_DEPLOY_HOST_AUTH:?the CLI passes the token server's host name}
+    mem_limit: ${PROXY_MEMORY:?PROXY_MEMORY}
+    logging: *logging
+
+  # One PostgreSQL for the OFC and the OVA, each with its own database and role. It runs as 10001,
+  # the owner of every secret file; the image supports any user. Reached only on the network "db".
+  postgres:
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+      - ofc-db-password
+      - ova-db-password
+    configs:
+      - source: postgres-init
+        target: /docker-entrypoint-initdb.d/10-off-deploy.sh
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - db
+    mem_limit: ${POSTGRES_MEMORY:?POSTGRES_MEMORY}
+    healthcheck:
+      # TCP, because the server of the first start's init script listens only on the socket
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+    logging: *logging
+
+  # One-shot steps that `off-deploy up` runs itself (`docker compose run --rm`), in this order:
+  # ofc-blobs-init and the migrations before the services start, ca-export (local mode) after.
+  ofc-blobs-init:
+    image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
+    profiles: ["steps"]
+    user: "0:0"
+    entrypoint: ["chown", "10001:10001", "/blobs"]
+    network_mode: none
+    volumes:
+      - ofc-blobs:/blobs
+    logging: *logging
+
+  ofc-migrate:
+    image: ghcr.io/open-fitness-framework/off-catalogue:0.1.1@sha256:a38f8f9e794014791e0b5e0e34d1cf349c1147d0290889a4b05403dfb3b3c6d6
+    profiles: ["steps"]
+    command: ["ofc", "migrate"]
+    environment: *ofc-database
+    secrets:
+      - ofc-db-password
+    networks:
+      - db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *logging
+
+  ova-migrate:
+    image: ghcr.io/open-fitness-framework/off-evaluator:0.1.0@sha256:6cae85fa519a17326dee187ca1a0f8be21c8f56bbe4d7d53e05286aa827eab68
+    profiles: ["steps"]
+    command: ["migrate"]
+    environment: *ova-database
+    secrets:
+      - ova-db-password
+    networks:
+      - db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *logging
+
+  # Local mode: copies the root certificate of the proxy's internal CA (never its key) into the
+  # volume caddy-ca, which the token server trusts for jwks-published.
+  ca-export:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: ["steps"]
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for i in $$(seq 1 120);
+        do if [ -s /data/caddy/pki/authorities/local/root.crt ];
+        then cp /data/caddy/pki/authorities/local/root.crt /ca/.root.crt.tmp
+        && chmod 0644 /ca/.root.crt.tmp && mv /ca/.root.crt.tmp /ca/root.crt && exit 0; fi;
+        sleep 1; done;
+        echo "the proxy has not created its internal CA" >&2; exit 1
+    volumes:
+      - caddy-data:/data:ro
+      - caddy-ca:/ca
+    logging: *logging
+
+  ofc:
+    image: ghcr.io/open-fitness-framework/off-catalogue:0.1.1@sha256:a38f8f9e794014791e0b5e0e34d1cf349c1147d0290889a4b05403dfb3b3c6d6
+    restart: unless-stopped
+    command: ["ofc", "serve"]
+    environment:
+      <<: *ofc-database
+      PORT: "8080"
+      HEALTH_TOKEN_FILE: /run/secrets/ofc-health-token
+      OFC_BLOB_STORE: file
+      OFC_BLOB_DIR: /var/lib/ofc/blobs
+      OFC_PUBLIC_BASE_URL: ${OFF_DEPLOY_URL_OFC:?the CLI passes the OFC's public URL}
+      # Tokens of the stack's token server, its JWKS read over the private network
+      OFC_GATEWAY_ISSUER: ${OFF_DEPLOY_ISSUER:?the CLI passes the issuer derived from the host names}
+      OFC_GATEWAY_AUDIENCE: ${OFF_DEPLOY_AUDIENCE_OFC:?the CLI passes the OFC's audience}
+      OFC_GATEWAY_JWKS_URL: http://token-server:8080/.well-known/jwks.json
+      OFC_GATEWAY_PUBLISHER_LABEL_CLAIM: label
+      OFC_FETCH_ALLOWED_HOSTS: token-server
+      OFC_METRICS_ENABLED: "false"
+    # The operator details that are set (OPERATOR_NAME and so on); an empty one is left out
+    env_file:
+      - path: ${OFF_DEPLOY_WORK_DIR:-/nonexistent}/ofc-operator.env
+        required: false
+    secrets:
+      - ofc-db-password
+      - ofc-health-token
+    volumes:
+      - ofc-blobs:/var/lib/ofc/blobs
+    networks:
+      - default
+      - db
+    mem_limit: ${OFC_MEMORY:?OFC_MEMORY}
+    logging: *logging
+
+  ova:
+    image: ghcr.io/open-fitness-framework/off-evaluator:0.1.0@sha256:6cae85fa519a17326dee187ca1a0f8be21c8f56bbe4d7d53e05286aa827eab68
+    restart: unless-stopped
+    environment:
+      <<: *ova-database
+      HEALTH_TOKEN_FILE: /run/secrets/ova-health-token
+      OVA_PUBLIC_BASE_URL: ${OFF_DEPLOY_URL_OVA:?the CLI passes the OVA's public URL}
+      OVA_EVALUATOR_ID: ${OFF_DEPLOY_URL_OVA:?the CLI passes the OVA's public URL}
+      OVA_GATEWAY_ISSUER: ${OFF_DEPLOY_ISSUER:?the CLI passes the issuer derived from the host names}
+      OVA_GATEWAY_AUDIENCE: ${OFF_DEPLOY_AUDIENCE_OVA:?the CLI passes the OVA's audience}
+      OVA_GATEWAY_JWKS_URL: http://token-server:8080/.well-known/jwks.json
+      OVA_OFC_BASE_URL: http://ofc:8080/
+      OVA_FETCH_ALLOWED_HOSTS: token-server,ofc
+      OVA_METRICS_ENABLED: "false"
+    secrets:
+      - ova-db-password
+      - ova-health-token
+    networks:
+      - default
+      - db
+    mem_limit: ${OVA_MEMORY:?OVA_MEMORY}
+    logging: *logging
+
   token-server:
     image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
     # default command of the image: token serve
     restart: unless-stopped
     environment:
       # Issuer and audiences: the public base URLs of the token server and the services, derived
-      # by the CLI from the host names in .env and passed when it runs Compose (PROJ-4, AC-14).
+      # by the CLI from the host names and HTTPS_PORT in .env (PROJ-4, AC-14; PROJ-6, AC-9).
       OFF_DEPLOY_ISSUER: ${OFF_DEPLOY_ISSUER:?the CLI passes the issuer derived from the host names}
       OFF_DEPLOY_AUDIENCE_OFE: ${OFF_DEPLOY_AUDIENCE_OFE:?the CLI passes the OFE's audience}
       OFF_DEPLOY_AUDIENCE_OFC: ${OFF_DEPLOY_AUDIENCE_OFC:?the CLI passes the OFC's audience}
       OFF_DEPLOY_AUDIENCE_OVA: ${OFF_DEPLOY_AUDIENCE_OVA:?the CLI passes the OVA's audience}
       # Accounts without an org belong to this organisation (STACK_ORG in .env)
       OFF_DEPLOY_STACK_ORG: ${STACK_ORG:?STACK_ORG names the stack's organisation in .env}
+      HEALTH_TOKEN_FILE: /deployment/secrets/token-server-health-token
+      # jwks-published fetches the JWKS through the proxy; in local mode it trusts the proxy's
+      # internal CA (copied by ca-export), in domain mode the CLI passes an empty value
+      OFF_DEPLOY_PUBLIC_JWKS_URL: ${OFF_DEPLOY_URL_AUTH:?the CLI passes the token server's public URL}.well-known/jwks.json
+      OFF_DEPLOY_CA_FILE: ${OFF_DEPLOY_CA_FILE:-}
+      OFF_DEPLOY_METRICS_ENABLED: "false"
     volumes:
       - ./accounts.yaml:/deployment/accounts.yaml:ro
       - ./secrets:/deployment/secrets:ro
+      - caddy-ca:/run/caddy-ca:ro
     # Reached only through the stack's proxy; no host port (docs/operations.md, section 2).
     expose:
       - "8080"
-    mem_limit: 256m
+    mem_limit: ${TOKEN_SERVER_MEMORY:?TOKEN_SERVER_MEMORY}
     cpus: 0.5
     healthcheck:
       # Liveness only (PROJ-3). The image has no curl; bash sends one HTTP request through /dev/tcp.
@@ -30,3 +233,96 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    logging: *logging
+
+networks:
+  # The stack's private network: proxy, services and token server; the CLI joins it for readiness
+  # and status. Nothing of it is published.
+  default: {}
+  # PostgreSQL and the services that use it, without outside access.
+  db:
+    internal: true
+
+volumes:
+  postgres-data:
+  ofc-blobs:
+  caddy-data:
+  caddy-config:
+  caddy-ca:
+
+secrets:
+  postgres-password:
+    file: ./secrets/postgres-password
+  ofc-db-password:
+    file: ./secrets/ofc-db-password
+  ova-db-password:
+    file: ./secrets/ova-db-password
+  ofc-health-token:
+    file: ./secrets/ofc-health-token
+  ova-health-token:
+    file: ./secrets/ova-health-token
+
+configs:
+  # The proxy's configuration. Compose fills in the host names and ports, so `off-deploy config`
+  # shows exactly what Caddy runs with. In local mode OFF_DEPLOY_CADDY_CERTIFICATES is local_certs
+  # (Caddy's internal CA); in domain mode it is empty (automatic public certificates) or names the
+  # ACME contact (CONTACT_EMAIL).
+  caddyfile:
+    content: |
+      {
+      	http_port ${HTTP_PORT}
+      	https_port ${HTTPS_PORT}
+      	${OFF_DEPLOY_CADDY_CERTIFICATES:-}
+      	skip_install_trust
+      	# the redirects below carry HTTPS_PORT, which Caddy's own ones leave out
+      	auto_https disable_redirects
+      	servers {
+      		protocols h1 h2
+      	}
+      }
+
+      # Every site: X-Request-Id taken over when it is 1 to 128 characters of [A-Za-z0-9._-],
+      # otherwise generated, and returned; /health of a service is never published; bodies are
+      # streamed unchanged. Caddy trusts no client's X-Forwarded-For (no trusted_proxies) and sets the
+      # address it saw.
+      (service) {
+      	route {
+      		@foreignRequestId not header_regexp X-Request-Id ^[A-Za-z0-9._-]{1,128}$$
+      		request_header @foreignRequestId X-Request-Id {http.request.uuid}
+      		header ?X-Request-Id {http.request.header.X-Request-Id}
+      		respond /health 404
+      		respond /health/* 404
+      		reverse_proxy {args[0]}
+      	}
+      }
+
+      # HTTP_PORT only redirects to HTTPS
+      http://${OFF_DEPLOY_HOST_OFC}, http://${OFF_DEPLOY_HOST_OVA}, http://${OFF_DEPLOY_HOST_AUTH} {
+      	redir https://{host}${OFF_DEPLOY_HTTPS_PORT_SUFFIX:-}{uri} 308
+      }
+
+      ${OFF_DEPLOY_HOST_OFC} {
+      	import service ofc:8080
+      }
+
+      ${OFF_DEPLOY_HOST_OVA} {
+      	import service ova:8080
+      }
+
+      ${OFF_DEPLOY_HOST_AUTH} {
+      	import service token-server:8080
+      }
+  # Runs once, on the first start with an empty volume: roles and databases ofc and ova, each role
+  # allowed to connect only to its own database.
+  postgres-init:
+    content: |
+      PGPASSWORD="$$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres \
+        --set ofc_password="$$(cat /run/secrets/ofc-db-password)" \
+        --set ova_password="$$(cat /run/secrets/ova-db-password)" <<'SQL'
+      CREATE ROLE ofc LOGIN PASSWORD :'ofc_password';
+      CREATE ROLE ova LOGIN PASSWORD :'ova_password';
+      CREATE DATABASE ofc OWNER ofc;
+      CREATE DATABASE ova OWNER ova;
+      REVOKE ALL ON DATABASE ofc FROM PUBLIC;
+      REVOKE ALL ON DATABASE ova FROM PUBLIC;
+      SQL

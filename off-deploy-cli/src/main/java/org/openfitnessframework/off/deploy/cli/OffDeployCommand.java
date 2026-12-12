@@ -12,6 +12,13 @@ import picocli.CommandLine.Command;
     subcommands = {
       SetupCommand.class,
       CheckCommand.class,
+      UpCommand.class,
+      DownCommand.class,
+      StatusCommand.class,
+      LogsCommand.class,
+      CaCommand.class,
+      ConfigCommand.class,
+      SecretCommand.class,
       TokenCommand.class,
       ClientCommand.class,
       WrapperCommand.class

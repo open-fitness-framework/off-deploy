@@ -115,6 +115,7 @@ class WrapperScriptTest {
         .containsExactly(
             "run",
             "--rm",
+            "--interactive",
             "--user",
             "0:0",
             "--mount",
