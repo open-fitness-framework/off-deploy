@@ -189,10 +189,10 @@ class StackCommandsTest {
     return folder;
   }
 
-  /** After a change of the issuer before the OFE's first start: a new key, as check says. */
-  private void newIssuerKey(Path folder) throws IOException {
-    Files.delete(folder.resolve("secrets/ofe-signing-key"));
+  /** After a change of the issuer before the OFE's first start: setup replaces the key. */
+  private void newIssuerKey() {
     assertThat(run("setup")).as(err::toString).isZero();
+    assertThat(out.toString()).contains("Replaced the OFE's signing key");
     commands.calls.clear();
     commands.environments.clear();
   }
@@ -222,7 +222,7 @@ class StackCommandsTest {
     Path folder = setup();
     set(folder, "HTTP_PORT", "18080");
     set(folder, "HTTPS_PORT", "18443");
-    newIssuerKey(folder);
+    newIssuerKey();
     allReady();
     commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
 
@@ -321,15 +321,28 @@ class StackCommandsTest {
     allReady();
     commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
 
-    // the key setup made for port 443 belongs to another issuer: nothing starts until it is new
-    assertThat(run("up")).isEqualTo(2);
-    assertThat(err.toString())
-        .contains("ERROR ISSUER_KEY_MISMATCH", "https://ofe.localhost/", "delete secrets/");
-    assertThat(commands.calls).isEmpty();
-    assertThat(IssuerRecord.exists(folder)).isFalse();
-    newIssuerKey(folder);
-
+    // the key setup made for port 443 belongs to another issuer and there is no record: up moves
+    // it aside and generates one for the issuer on port 18443 before the OFE starts (EC-6)
+    byte[] old = Files.readAllBytes(key);
     assertThat(run("up")).as(err.toString()).isZero();
+    assertThat(err.toString())
+        .contains("WARNING ISSUER_KEY_MISMATCH")
+        .contains(
+            "Replaced the OFE's signing key: secrets/ofe-signing-key named the issuer"
+                + " https://ofe.localhost/, the settings give https://ofe.localhost:18443/; the old"
+                + " key is now secrets/ofe-signing-key.replaced-");
+    Path aside;
+    try (var files = Files.list(folder.resolve("secrets"))) {
+      aside =
+          files
+              .filter(p -> p.getFileName().toString().startsWith("ofe-signing-key.replaced-"))
+              .findFirst()
+              .orElseThrow();
+    }
+    assertThat(Files.readAllBytes(aside)).isEqualTo(old);
+    assertThat(owners.owner(aside)).isEqualTo(new FileOwners.Owner(10001, 10001));
+    assertThat(err.toString().indexOf("Replaced the OFE's signing key"))
+        .isLessThan(err.toString().indexOf("Recorded the OFE's issuer"));
 
     String kid = OfeSigningKey.kid(key);
     assertThat(kid).startsWith("https://ofe.localhost:18443/#key-");
@@ -384,6 +397,56 @@ class StackCommandsTest {
     assertThat(run("up")).isEqualTo(2);
     assertThat(err.toString()).contains("CONFIG_INVALID", "services.ofe: invalid");
     assertThat(commands.index("up --detach --remove-orphans")).isEqualTo(-1);
+  }
+
+  // EC-6: a local trial, then MODE=domain: refused while the record exists; after the operator
+  // deletes the record, up moves the key aside, generates one for the new issuer and starts
+
+  @Test
+  void afterAModeChangeDeletingTheRecordIsEnoughToStartAgain() throws Exception {
+    Path folder = setup();
+    allReady();
+    commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
+    assertThat(run("up")).as(err.toString()).isZero();
+    Path key = folder.resolve("secrets/ofe-signing-key");
+    String localKid = OfeSigningKey.kid(key);
+    assertThat(localKid).startsWith("https://ofe.localhost/#key-");
+    byte[] localKey = Files.readAllBytes(key);
+
+    set(folder, "MODE", "domain");
+    set(folder, "DOMAIN", "example.org");
+    set(folder, "OPERATOR_NAME", "Example");
+    set(folder, "LEGAL_NOTICE_URL", "https://example.org/legal");
+    set(folder, "PRIVACY_URL", "https://example.org/privacy");
+    commands.calls.clear();
+    assertThat(run("up")).isEqualTo(2);
+    assertThat(err.toString()).contains("ERROR ISSUER_CHANGED", "https://ofe.example.org/");
+    assertThat(commands.calls).isEmpty();
+    assertThat(Files.readAllBytes(key)).isEqualTo(localKey);
+
+    Files.delete(folder.resolve(IssuerRecord.FILE));
+    err.getBuffer().setLength(0);
+    assertThat(run("up")).as(err.toString()).isZero();
+
+    String kid = OfeSigningKey.kid(key);
+    assertThat(kid).startsWith("https://ofe.example.org/#key-");
+    IssuerRecord record = java.util.Objects.requireNonNull(IssuerRecord.read(folder));
+    assertThat(record.issuer()).isEqualTo("https://ofe.example.org/");
+    assertThat(record.kid()).isEqualTo(kid);
+    assertThat(owners.owner(key)).isEqualTo(new FileOwners.Owner(10001, 10001));
+    assertThat(err.toString())
+        .contains(
+            "named the issuer https://ofe.localhost/, the settings give https://ofe.example.org/")
+        .doesNotContain("\"d\"");
+    try (var files = Files.list(folder.resolve("secrets"))) {
+      Path aside =
+          files
+              .filter(p -> p.getFileName().toString().startsWith("ofe-signing-key.replaced-"))
+              .findFirst()
+              .orElseThrow();
+      assertThat(Files.readAllBytes(aside)).isEqualTo(localKey);
+      assertThat(owners.owner(aside)).isEqualTo(new FileOwners.Owner(10001, 10001));
+    }
   }
 
   // compose.override.yml, AC-16 (s3 file), AC-26 (metrics file), AC-4 (domain), AC-3 (domain)

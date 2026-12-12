@@ -302,8 +302,7 @@ class StackRegistrationTest {
     Path dir = setup(null);
     set(dir, "HTTPS_PORT", "8443", "HTTP_PORT", "8080");
     assertThat(codes(check(dir))).containsExactly("ISSUER_KEY_MISMATCH");
-    Files.delete(dir.resolve("secrets/ofe-signing-key"));
-    setup(null);
+    setup(null); // moves the key of the issuer on port 443 aside
 
     Map<String, String> values = new HashMap<>(Map.of("MODE", "local", "HTTPS_PORT", "8443"));
     HostNames hosts = java.util.Objects.requireNonNull(StackRegistration.hosts(values));

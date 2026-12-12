@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.deploy.token.Account;
@@ -56,8 +57,11 @@ class OfeRegistrationTest {
     return folder().setup(new DeploymentFolder.Options(dir(), image, null, false, OPERATOR));
   }
 
+  private @Nullable Report lastSetup;
+
   private Path setupOk() {
     Report report = setup();
+    lastSetup = report;
     assertThat(report.exitCode()).as(report.all().toString()).isZero();
     return dir();
   }
@@ -227,32 +231,70 @@ class OfeRegistrationTest {
     assertThat(OfeRegistration.issuer(Map.of("MODE", "domain"))).isNull();
   }
 
-  // a key of another issuer before the OFE ever started with it (no record): refused, never
-  // replaced; a new one only after the operator deletes it
+  // EC-6: a key of another issuer while there is no record (the OFE never started with these
+  // settings): check warns, setup moves the old key aside (same mode and owner) and generates one
 
   @Test
-  void aKeyOfAnotherIssuerIsRefusedUntilTheOperatorDeletesIt() throws Exception {
+  void setupMovesAKeyOfAnotherIssuerAsideWhileThereIsNoRecord() throws Exception {
     Path dir = setupOk();
-    byte[] key = Files.readAllBytes(key(dir));
+    byte[] old = Files.readAllBytes(key(dir));
+    String oldKid = Objects.requireNonNull(OfeSigningKey.kid(key(dir)));
     set(dir, "HTTPS_PORT", "8443");
     set(dir, "HTTP_PORT", "8080");
 
     Report check = check();
-    assertThat(check.exitCode()).isEqualTo(2);
+    assertThat(check.exitCode()).isZero();
     assertThat(codes(check)).containsExactly("ISSUER_KEY_MISMATCH");
+    assertThat(check.all().get(0).level()).isEqualTo(Finding.Level.WARNING);
     assertThat(messages(check))
         .contains("https://ofe.localhost/", "https://ofe.localhost:8443/")
-        .contains("delete secrets/ofe-signing-key and run off-deploy setup");
+        .contains("move the key to secrets/ofe-signing-key.replaced-<time>");
+    assertThat(Files.readAllBytes(key(dir))).isEqualTo(old);
 
     setupOk();
-    assertThat(Files.readAllBytes(key(dir))).isEqualTo(key);
-    assertThat(codes(check())).containsExactly("ISSUER_KEY_MISMATCH");
-
-    Files.delete(key(dir));
-    setupOk();
+    Report setup = Objects.requireNonNull(lastSetup);
+    assertThat(setup.replaced())
+        .singleElement()
+        .asString()
+        .contains("named the issuer https://ofe.localhost/")
+        .contains("the settings give https://ofe.localhost:8443/")
+        .contains("secrets/ofe-signing-key.replaced-20261212T100000Z")
+        .doesNotContain("\"d\"");
+    Path aside = dir.resolve("secrets/ofe-signing-key.replaced-20261212T100000Z");
+    assertThat(Files.readAllBytes(aside)).isEqualTo(old);
+    assertThat(mode(aside)).isEqualTo("rw-------");
+    assertThat(owners.owner(aside)).isEqualTo(SERVICE);
     assertThat(OfeSigningKey.kid(key(dir))).startsWith("https://ofe.localhost:8443/#key-");
+    assertThat(OfeSigningKey.kid(key(dir))).isNotEqualTo(oldKid);
+    assertThat(mode(key(dir))).isEqualTo("rw-------");
     assertThat(owners.owner(key(dir))).isEqualTo(SERVICE);
     assertThat(check().all()).isEmpty();
+
+    // a matching key is kept by a later setup
+    byte[] now = Files.readAllBytes(key(dir));
+    setupOk();
+    assertThat(Objects.requireNonNull(lastSetup).replaced()).isEmpty();
+    assertThat(Files.readAllBytes(key(dir))).isEqualTo(now);
+  }
+
+  // with a record the key is never replaced, even when it names another issuer
+
+  @Test
+  void setupNeverReplacesTheKeyWhileThereIsARecord() throws Exception {
+    Path dir = setupOk();
+    record(dir);
+    byte[] old = Files.readAllBytes(key(dir));
+    set(dir, "HTTPS_PORT", "8443");
+    set(dir, "HTTP_PORT", "8080");
+
+    Report setup = setup();
+    assertThat(setup.replaced()).isEmpty();
+    assertThat(Files.readAllBytes(key(dir))).isEqualTo(old);
+    try (var files = Files.list(dir.resolve("secrets"))) {
+      assertThat(files.map(p -> p.getFileName().toString()))
+          .noneMatch(name -> name.startsWith(OfeKeyReplacement.REPLACED_PREFIX));
+    }
+    assertThat(codes(check())).containsExactly("ISSUER_CHANGED");
   }
 
   // AC-19, AC-20

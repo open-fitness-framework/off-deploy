@@ -328,26 +328,11 @@ class StackIT {
     setEnv("HTTPS_PORT", Integer.toString(HTTPS));
     setEnv("OPERATOR_NAME", "E2E Operator");
 
-    // PROJ-7: the key setup made for port 443 names another issuer; check refuses it until the
-    // operator deletes it and setup generates one for the new port
+    // PROJ-7 EC-6: the key setup made for port 443 names another issuer; without a record, check
+    // only warns, and up moves it aside and generates one for the new port (no manual deletion)
     Result mismatch = offDeploy("check");
-    assertThat(mismatch.code()).as(mismatch.toString()).isEqualTo(2);
-    assertThat(mismatch.err()).contains("ISSUER_KEY_MISMATCH");
-    Result removed =
-        docker(
-            "run",
-            "--rm",
-            "--user",
-            "0:0",
-            "--entrypoint",
-            "rm",
-            "--mount",
-            "type=bind,source=" + FOLDER + ",target=/f",
-            image,
-            "/f/secrets/ofe-signing-key");
-    assertThat(removed.code()).as(removed.toString()).isZero();
-    Result rekeyed = offDeploy("setup");
-    assertThat(rekeyed.code()).as(rekeyed.toString()).isZero();
+    assertThat(mismatch.code()).as(mismatch.toString()).isZero();
+    assertThat(mismatch.err()).contains("WARNING ISSUER_KEY_MISMATCH");
 
     Result publisher =
         offDeploy(
@@ -377,6 +362,11 @@ class StackIT {
     Duration took = Duration.ofNanos(System.nanoTime() - start);
 
     assertThat(up.code()).as(up.toString()).isZero();
+    assertThat(up.err())
+        .contains(
+            "Replaced the OFE's signing key",
+            "the settings give https://ofe.localhost:" + HTTPS + "/",
+            "secrets/ofe-signing-key.replaced-");
     System.out.println("AC-27: off-deploy up took " + took.toMillis() + " ms");
     assertThat(took).isLessThanOrEqualTo(Duration.ofMinutes(5));
     assertThat(up.out())
