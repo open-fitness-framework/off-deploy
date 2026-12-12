@@ -124,4 +124,26 @@ class TokenServerTest {
         .hasValueSatisfying(type -> assertThat(type).startsWith("application/problem+json"));
     assertThat(response.body()).contains("\"status\":503").doesNotContain(folder.toString());
   }
+
+  @Test
+  void warmUpAtStartLeavesNoLogLineTokenOrKey() throws Exception {
+    provideKeysAndAccounts();
+    String jwksBefore = get("/.well-known/jwks.json").body();
+    TokenServerSettings other = TokenServerSettings.of(Map.of(), folder).withPort(0);
+    try (LogCapture log = new LogCapture();
+        TokenServer warmed = TokenServer.start(other, TestFiles.TOKENS, HealthSettings.none())) {
+      HttpResponse<String> jwks =
+          client.send(
+              HttpRequest.newBuilder(
+                      URI.create("http://localhost:" + warmed.port() + "/.well-known/jwks.json"))
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+
+      assertThat(jwks.body()).as("the warm-up key is never published").isEqualTo(jwksBefore);
+      assertThat(log.text())
+          .doesNotContain("event=")
+          .doesNotContain("eyJ")
+          .doesNotContain("warm-up of the token endpoint failed");
+    }
+  }
 }
