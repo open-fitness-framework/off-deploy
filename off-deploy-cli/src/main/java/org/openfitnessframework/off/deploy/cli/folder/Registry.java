@@ -17,15 +17,21 @@ public final class Registry {
   private final Map<String, Setting> byName;
   private final List<Secret> secrets;
   private final List<SettingsRule> rules;
+  private final List<FolderCheck> folderChecks;
+  private final List<SetupStep> setupSteps;
 
   private Registry(List<FolderRegistration> registrations) {
     List<Setting> allSettings = new ArrayList<>();
     List<Secret> allSecrets = new ArrayList<>();
     List<SettingsRule> allRules = new ArrayList<>();
+    List<FolderCheck> allChecks = new ArrayList<>();
+    List<SetupStep> allSteps = new ArrayList<>();
     for (FolderRegistration registration : registrations) {
       allSettings.addAll(registration.settings());
       allSecrets.addAll(registration.secrets());
       allRules.addAll(registration.rules());
+      allChecks.addAll(registration.folderChecks());
+      allSteps.addAll(registration.setupSteps());
     }
     allSettings.sort(Comparator.comparingInt(s -> s.group().order()));
     Map<String, Setting> names = new LinkedHashMap<>();
@@ -44,6 +50,8 @@ public final class Registry {
     this.byName = Map.copyOf(names);
     this.secrets = List.copyOf(allSecrets);
     this.rules = List.copyOf(allRules);
+    this.folderChecks = List.copyOf(allChecks);
+    this.setupSteps = List.copyOf(allSteps);
   }
 
   /**
@@ -104,5 +112,23 @@ public final class Registry {
    */
   public List<SettingsRule> rules() {
     return rules;
+  }
+
+  /**
+   * The checks of the folder beyond its settings.
+   *
+   * @return the checks
+   */
+  public List<FolderCheck> folderChecks() {
+    return folderChecks;
+  }
+
+  /**
+   * The steps {@code setup} runs after the secrets and accounts file.
+   *
+   * @return the steps
+   */
+  public List<SetupStep> setupSteps() {
+    return setupSteps;
   }
 }

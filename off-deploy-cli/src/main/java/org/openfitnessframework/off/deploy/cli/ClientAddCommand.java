@@ -49,6 +49,9 @@ final class ClientAddCommand extends ClientFolderCommand implements Callable<Int
 
   @Override
   public Integer call() {
+    if (refuseReserved(id)) {
+      return report();
+    }
     Account account = account();
     if (account == null) {
       return report();

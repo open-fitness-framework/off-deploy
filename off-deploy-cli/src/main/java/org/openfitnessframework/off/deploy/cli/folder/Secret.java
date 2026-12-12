@@ -3,6 +3,7 @@ package org.openfitnessframework.off.deploy.cli.folder;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -22,6 +23,7 @@ import org.jspecify.annotations.Nullable;
  * @param gid the owner's group id
  * @param requiredWhen for a secret the operator provides: the setting value that requires it, or
  *     null if it is always required
+ * @param refusal for a generated secret: what refuses to create it when it is missing, or null
  */
 public record Secret(
     String fileName,
@@ -30,7 +32,8 @@ public record Secret(
     Set<PosixFilePermission> mode,
     int uid,
     int gid,
-    @Nullable Requirement requiredWhen) {
+    @Nullable Requirement requiredWhen,
+    @Nullable Refusal refusal) {
 
   /** The user and group every OFF service runs as. */
   public static final int SERVICE_USER = 10001;
@@ -47,10 +50,38 @@ public record Secret(
     /**
      * Creates the content.
      *
-     * @param random the source of randomness
+     * @param context randomness, the settings and the time
      * @return the content; never logged or printed
      */
-    byte[] generate(SecureRandom random);
+    byte[] generate(Context context);
+  }
+
+  /**
+   * What a generator may use.
+   *
+   * @param random the source of randomness
+   * @param values the settings' values as {@code setup} writes them, empty when unset
+   * @param now the time
+   */
+  public record Context(SecureRandom random, java.util.Map<String, String> values, Instant now) {
+    /** Copies the values. */
+    public Context {
+      values = java.util.Map.copyOf(values);
+    }
+  }
+
+  /** Refuses to create a missing generated secret, e.g. a key that earlier data depends on. */
+  @FunctionalInterface
+  public interface Refusal {
+    /**
+     * Whether a missing secret must not be created.
+     *
+     * @param folder the deployment folder
+     * @param values the settings' values, empty when unset
+     * @return the error {@code setup} and {@code check} report instead of creating it, or null to
+     *     create it
+     */
+    @Nullable Finding refuse(java.nio.file.Path folder, java.util.Map<String, String> values);
   }
 
   /**
@@ -78,13 +109,16 @@ public record Secret(
       Set<PosixFilePermission> mode,
       int uid,
       int gid) {
-    this(fileName, description, generator, mode, uid, gid, null);
+    this(fileName, description, generator, mode, uid, gid, null, null);
   }
 
   /** Checks the fields. */
   public Secret {
     if (generator != null && requiredWhen != null) {
       throw new IllegalArgumentException("a generated secret is always required: " + fileName);
+    }
+    if (generator == null && refusal != null) {
+      throw new IllegalArgumentException("only a generated secret can be refused: " + fileName);
     }
     if (!FILE_NAME.matcher(fileName).matches()) {
       throw new IllegalArgumentException("not a valid secret file name: " + fileName);
@@ -119,7 +153,17 @@ public record Secret(
   public static Secret fromOperator(
       String fileName, String description, @Nullable Requirement requiredWhen) {
     return new Secret(
-        fileName, description, null, PRIVATE, SERVICE_USER, SERVICE_USER, requiredWhen);
+        fileName, description, null, PRIVATE, SERVICE_USER, SERVICE_USER, requiredWhen, null);
+  }
+
+  /**
+   * The same secret, not created while the refusal says so.
+   *
+   * @param newRefusal decides whether a missing secret may be created
+   * @return the secret
+   */
+  public Secret refusedWhen(Refusal newRefusal) {
+    return new Secret(fileName, description, generator, mode, uid, gid, requiredWhen, newRefusal);
   }
 
   /**

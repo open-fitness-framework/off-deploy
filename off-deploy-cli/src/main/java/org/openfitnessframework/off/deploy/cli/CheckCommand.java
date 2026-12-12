@@ -27,7 +27,7 @@ final class CheckCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     Report report =
-        new DeploymentFolder(context.tools(), context.random())
+        new DeploymentFolder(context.tools(), context.random(), context.clock())
             .check(folder.folder(context.environment()), folder.strict);
     report.print(context.out(), context.err(), folder.json);
     return report.exitCode();

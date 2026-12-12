@@ -1,3 +1,4 @@
 org.openfitnessframework.off.deploy.cli.folder.CoreRegistration
 org.openfitnessframework.off.deploy.cli.folder.TokenRegistration
 org.openfitnessframework.off.deploy.cli.folder.StackRegistration
+org.openfitnessframework.off.deploy.cli.folder.OfeRegistration

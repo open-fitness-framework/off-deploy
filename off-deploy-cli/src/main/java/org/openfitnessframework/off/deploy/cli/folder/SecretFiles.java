@@ -8,10 +8,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Writes and checks the registered secrets in {@code secrets/}. Never reads their content. */
 final class SecretFiles {
@@ -49,6 +49,29 @@ final class SecretFiles {
     }
   }
 
+  /** The errors of generated secrets that are missing and must not be created. */
+  static void refusals(
+      Path folder,
+      Registry registry,
+      java.util.Map<String, String> values,
+      List<Finding> findings) {
+    for (Secret secret : registry.secrets()) {
+      Finding refused = refused(folder, secret, values);
+      if (refused != null) {
+        findings.add(refused);
+      }
+    }
+  }
+
+  private static @Nullable Finding refused(
+      Path folder, Secret secret, java.util.Map<String, String> values) {
+    Secret.Refusal refusal = secret.refusal();
+    if (refusal == null || exists(folder.resolve(FOLDER).resolve(secret.fileName()))) {
+      return null;
+    }
+    return refusal.refuse(folder, values);
+  }
+
   private static Finding notAFolder(Path secrets) {
     return Finding.error(
         "SECRET_NOT_A_FILE",
@@ -70,7 +93,7 @@ final class SecretFiles {
    * Creates {@code secrets/} and every missing secret: in a temporary file with mode and owner,
    * then renamed into place.
    */
-  static void write(Path folder, FolderTools tools, SecureRandom random, Report report)
+  static void write(Path folder, FolderTools tools, Secret.Context context, Report report)
       throws WriteFailure {
     Path secrets = folder.resolve(FOLDER);
     if (!exists(secrets)) {
@@ -95,16 +118,16 @@ final class SecretFiles {
     for (Secret secret : tools.registry().secrets()) {
       Path file = secrets.resolve(secret.fileName());
       Secret.Generator generator = secret.generator();
-      if (exists(file) || generator == null) {
+      if (exists(file) || generator == null || refused(folder, secret, context.values()) != null) {
         continue;
       }
-      writeOne(secrets, file, secret, tools, random);
+      writeOne(secrets, file, secret, tools, context);
       report.created(FOLDER + "/" + secret.fileName());
     }
   }
 
   private static void writeOne(
-      Path secrets, Path file, Secret secret, FolderTools tools, SecureRandom random)
+      Path secrets, Path file, Secret secret, FolderTools tools, Secret.Context context)
       throws WriteFailure {
     Path temp;
     try {
@@ -118,7 +141,7 @@ final class SecretFiles {
       throw WriteFailure.notWritable(secrets);
     }
     try {
-      byte[] content = java.util.Objects.requireNonNull(secret.generator()).generate(random);
+      byte[] content = java.util.Objects.requireNonNull(secret.generator()).generate(context);
       try {
         Files.write(temp, content);
       } finally {
@@ -168,7 +191,10 @@ final class SecretFiles {
     for (Secret secret : tools.registry().secrets()) {
       Path file = secrets.resolve(secret.fileName());
       if (!exists(file)) {
-        if (secret.generated()) {
+        Finding refused = refused(folder, secret, values);
+        if (refused != null) {
+          findings.add(refused);
+        } else if (secret.generated()) {
           findings.add(
               Finding.error(
                   "SECRET_MISSING",

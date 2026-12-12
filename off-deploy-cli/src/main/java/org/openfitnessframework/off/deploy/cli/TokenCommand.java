@@ -8,7 +8,12 @@ import picocli.CommandLine.Command;
     name = "token",
     mixinStandardHelpOptions = true,
     description = "The token server, its signing keys and tokens minted by hand.",
-    subcommands = {ServeCommand.class, RotateCommand.class, MintCommand.class})
+    subcommands = {
+      ServeCommand.class,
+      RotateCommand.class,
+      MintCommand.class,
+      RefreshCommand.class
+    })
 final class TokenCommand implements Runnable {
 
   @CommandLine.Spec CommandLine.Model.CommandSpec spec;

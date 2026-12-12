@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
+import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
+import org.openfitnessframework.off.deploy.cli.folder.ReservedAccount;
 import org.openfitnessframework.off.deploy.token.Account;
 import org.openfitnessframework.off.deploy.token.Accounts;
 import org.openfitnessframework.off.deploy.token.ClientSecrets;
@@ -126,6 +128,26 @@ abstract class ClientFolderCommand extends FolderCommand {
       access.writeSecret(secretsPath, before.content(), findings);
       return false;
     }
+    return true;
+  }
+
+  /**
+   * Refuses a client id reserved for the stack itself (PROJ-7, AC-17).
+   *
+   * @param id the client id
+   * @return true if it is reserved; the error is recorded
+   */
+  boolean refuseReserved(String id) {
+    if (!ReservedAccount.reserved(id)) {
+      return false;
+    }
+    error(
+        "CLIENT_RESERVED",
+        id
+            + " is reserved for the OFE's publishing to the OFC: off-deploy setup keeps this account"
+            + " and its secret in secrets/"
+            + OfeRegistration.CLIENT_SECRET
+            + ", and the client commands never change it. Choose another id");
     return true;
   }
 

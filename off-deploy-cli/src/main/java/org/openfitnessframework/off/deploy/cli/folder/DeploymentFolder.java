@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,16 +51,29 @@ public final class DeploymentFolder {
 
   private final FolderTools tools;
   private final SecureRandom random;
+  private final Clock clock;
+
+  /**
+   * Creates the commands' logic with the system clock.
+   *
+   * @param tools the tools
+   * @param random the source of randomness for new secrets
+   */
+  public DeploymentFolder(FolderTools tools, SecureRandom random) {
+    this(tools, random, Clock.systemUTC());
+  }
 
   /**
    * Creates the commands' logic.
    *
    * @param tools the tools
    * @param random the source of randomness for new secrets
+   * @param clock the clock for new keys
    */
-  public DeploymentFolder(FolderTools tools, SecureRandom random) {
+  public DeploymentFolder(FolderTools tools, SecureRandom random, Clock clock) {
     this.tools = tools;
     this.random = random;
+    this.clock = clock;
   }
 
   private static boolean exists(Path path) {
@@ -220,6 +234,23 @@ public final class DeploymentFolder {
       release(release, self, findings);
     }
     SecretFiles.checkTypes(folder, tools.registry(), findings);
+    Map<String, String> given = new LinkedHashMap<>();
+    if (read != null) {
+      given.putAll(read.values());
+    }
+    given.put(CoreRegistration.STACK_NAME, stackName);
+    if (options.domain() != null) {
+      given.put(HostNames.MODE, HostNames.DOMAIN_MODE);
+      given.put(HostNames.DOMAIN, options.domain());
+    }
+    FolderState state =
+        new FolderState(folder, effective(given), tools, random, clock.instant(), true);
+    if (!report.failed()) {
+      SecretFiles.refusals(folder, tools.registry(), state.values(), findings);
+      for (FolderCheck check : tools.registry().folderChecks()) {
+        check.check(state, findings);
+      }
+    }
     if (report.failed()) {
       return report;
     }
@@ -254,7 +285,8 @@ public final class DeploymentFolder {
         createFolder(folder, options.operator());
         report.created("folder " + Quote.path(folder));
       }
-      SecretFiles.write(folder, tools, random, report);
+      SecretFiles.write(
+          folder, tools, new Secret.Context(random, state.values(), state.now()), report);
       writeAccounts(folder, options.operator(), report);
       writeGitignore(folder, options.operator(), report);
       if (newFolder) {
@@ -264,6 +296,12 @@ public final class DeploymentFolder {
         Map<String, String> known = new LinkedHashMap<>(read.values());
         known.putAll(initial);
         appendMissing(envFile, env, read.missing(), known, report);
+      }
+      for (SetupStep step : tools.registry().setupSteps()) {
+        step.apply(state, report);
+        if (report.failed()) {
+          return report;
+        }
       }
     } catch (WriteFailure e) {
       findings.add(e.finding());
@@ -391,6 +429,16 @@ public final class DeploymentFolder {
     report.added("secrets/ to " + GITIGNORE);
   }
 
+  /** Every registered setting's value as setup leaves it: the given one, else the default. */
+  private Map<String, String> effective(Map<String, String> given) {
+    Map<String, String> values = new LinkedHashMap<>();
+    for (Setting setting : tools.registry().settings()) {
+      String value = given.get(setting.name());
+      values.put(setting.name(), value != null ? value : valueFor(setting, given));
+    }
+    return values;
+  }
+
   private String valueFor(Setting setting, Map<String, String> initial) {
     String value = initial.get(setting.name());
     if (value != null) {
@@ -511,6 +559,10 @@ public final class DeploymentFolder {
     }
     SecretFiles.check(folder, tools, all, findings);
     checkAccounts(folder, findings);
+    FolderState state = new FolderState(folder, all, tools, random, clock.instant(), false);
+    for (FolderCheck check : tools.registry().folderChecks()) {
+      check.check(state, findings);
+    }
     if (!stackName.isEmpty()) {
       StackRegistration.publicUrlChange(tools, stackName, all, findings);
     }

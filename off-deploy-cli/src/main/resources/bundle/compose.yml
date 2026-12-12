@@ -1,10 +1,11 @@
-# The Compose file of the stack (PROJ-6): proxy, PostgreSQL, OFC, OVA and token server.
+# The Compose file of the stack (PROJ-6, PROJ-7): proxy, PostgreSQL, OFE with its check runner,
+# OFC, OVA, token server and the refresh of the OFE's OFC token.
 # The CLI runs it with the deployment folder as the project directory and STACK_NAME as the project
 # name, so relative paths name files in the deployment folder. It passes every setting of .env and the
 # values it derives from them (host names, public URLs, issuer and audiences: the OFF_DEPLOY_…
 # variables) as the environment of `docker compose`; nothing here is edited by an operator, who uses
-# settings and compose.override.yml instead. The CLI adds compose.s3.yml with OFC_BLOB_STORE=s3 and
-# compose.metrics.yml with METRICS=on.
+# settings and compose.override.yml instead. The CLI adds compose.local.yml in local mode,
+# compose.s3.yml with OFC_BLOB_STORE=s3 and compose.metrics.yml with METRICS=on.
 #
 # Only the proxy publishes ports. Every service is configured only through its documented settings
 # (the services' docs/operations.md). Secrets are files in secrets/ (mode 0600, owner 10001), mounted
@@ -22,6 +23,14 @@ x-ofc-database: &ofc-database
   OFC_DATABASE_URL: jdbc:postgresql://postgres:5432/ofc
   OFC_DATABASE_USER: ofc
   OFC_DATABASE_PASSWORD_FILE: /run/secrets/ofc-db-password
+
+# The OFE 0.3.0 (off-engine); ofe and runner always run the same image (runner protocol v5).
+x-ofe-image: &ofe-image ghcr.io/open-fitness-framework/off-engine:0.3.0@sha256:48e450fb88b006dfba53fda7022621f9007cd5e10abe34270cc8efc8d493d4ae
+
+# ofe and runner carry the revision of both services' configuration, which the CLI computes from
+# Compose's hashes of the two, so a change of either recreates both together (PROJ-7, AC-7).
+x-ofe-revision: &ofe-revision
+  org.open-fitness-framework.off-deploy.ofe-revision: ${OFF_DEPLOY_OFE_REVISION:-}
 
 x-ova-database: &ova-database
   OVA_DATABASE_URL: jdbc:postgresql://postgres:5432/ova
@@ -46,6 +55,7 @@ services:
     networks:
       default:
         aliases:
+          - ${OFF_DEPLOY_HOST_OFE:?the CLI passes the OFE's host name}
           - ${OFF_DEPLOY_HOST_OFC:?the CLI passes the OFC's host name}
           - ${OFF_DEPLOY_HOST_OVA:?the CLI passes the OVA's host name}
           - ${OFF_DEPLOY_HOST_AUTH:?the CLI passes the token server's host name}
@@ -83,7 +93,8 @@ services:
     logging: *logging
 
   # One-shot steps that `off-deploy up` runs itself (`docker compose run --rm`), in this order:
-  # ofc-blobs-init and the migrations before the services start, ca-export (local mode) after.
+  # ofc-blobs-init, ofe-init and the migrations; in local mode ca-export once the proxy runs, before
+  # the other services start.
   ofc-blobs-init:
     image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
     profiles: ["steps"]
@@ -92,6 +103,27 @@ services:
     network_mode: none
     volumes:
       - ofc-blobs:/blobs
+    logging: *logging
+
+  # The OFE's key history and its OFC token belong to the OFE's user 10001; the history starts
+  # empty ({"keys":[]}) and is never replaced here, because `ofe keys rotate` keeps the earlier
+  # public keys in it (the OFE refuses to start with a configured history file that is missing).
+  ofe-init:
+    image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
+    profiles: ["steps"]
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        chown 10001:10001 /keys /token && chmod 0700 /keys /token
+        && if [ ! -e /keys/history.json ];
+        then printf '{"keys":[]}' > /keys/.history.json.tmp
+        && chown 10001:10001 /keys/.history.json.tmp && chmod 0644 /keys/.history.json.tmp
+        && mv /keys/.history.json.tmp /keys/history.json; fi
+    volumes:
+      - ofe-keys:/keys
+      - ofe-ofc-token:/token
     logging: *logging
 
   ofc-migrate:
@@ -123,7 +155,7 @@ services:
     logging: *logging
 
   # Local mode: copies the root certificate of the proxy's internal CA (never its key) into the
-  # volume caddy-ca, which the token server trusts for jwks-published.
+  # volume caddy-ca, which the token server trusts for jwks-published and the OFE for the OFC.
   ca-export:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["steps"]
@@ -140,6 +172,137 @@ services:
     volumes:
       - caddy-data:/data:ro
       - caddy-ca:/ca
+    logging: *logging
+
+  # The OFE's check runner, hardened as the OFE's docs/operations.md describes: another user than
+  # ofe (same group), no network, no secrets, read-only root, no capabilities, no tmpfs (the job
+  # volume is its only writable place) and only check settings. Sized by the OFE's rule: its heap
+  # 512 MiB plus two check workers of 768 MiB (built-in checks and one plug-in).
+  runner:
+    image: *ofe-image
+    restart: unless-stopped
+    command: ["ofe", "runner"]
+    user: "10002:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_CHECK_WORKER_MAX_HEAP: "805306368"
+      JAVA_OPTS: "-Xmx512m -XX:+ExitOnOutOfMemoryError -XX:+DisableAttachMechanism -XX:-UsePerfData"
+    volumes:
+      - ofe-jobs:/var/lib/ofe/jobs
+    labels: *ofe-revision
+    mem_limit: ${RUNNER_MEMORY:?RUNNER_MEMORY}
+    cpus: ${RUNNER_CPUS:?RUNNER_CPUS}
+    pids_limit: 1024
+    healthcheck:
+      # Alive with its registry loaded; uses neither network nor the socket.
+      test: ["CMD", "ofe", "runner", "--probe"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+      start_period: 5s
+    logging: *logging
+
+  # Keeps the OFE's OFC token fresh: every 5 minutes a token of the reserved client ofe from the
+  # token server on the private network, written through a temporary file and rename. Only this
+  # service and ofe mount the volume ofe-ofc-token.
+  token-refresh:
+    image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
+    restart: unless-stopped
+    command: ["token", "refresh"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=16m
+    environment:
+      OFF_DEPLOY_REFRESH_TOKEN_URL: http://token-server:8080/token
+      OFF_DEPLOY_REFRESH_CLIENT_ID: ofe
+      OFF_DEPLOY_REFRESH_CLIENT_SECRET_FILE: /run/secrets/ofe-client-secret
+      OFF_DEPLOY_REFRESH_AUDIENCE: ofc
+      OFF_DEPLOY_REFRESH_TOKEN_FILE: /run/ofe-ofc-token/token
+    secrets:
+      - ofe-client-secret
+    volumes:
+      - ofe-ofc-token:/run/ofe-ofc-token
+    mem_limit: 128m
+    depends_on:
+      token-server:
+        condition: service_healthy
+    healthcheck:
+      # Ready once a token file is there; the OFE refuses to start without it.
+      test: ["CMD", "test", "-s", "/run/ofe-ofc-token/token"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+      start_period: 10s
+    logging: *logging
+
+  # The OFE (off-engine) with its documented settings only: issuer and public URL from its host
+  # name, tokens of the stack's token server (its JWKS through the proxy, which needs public
+  # certificates: in local mode the job API answers 503 GATEWAY_JWKS_UNAVAILABLE), every report and
+  # its own artifacts published to the stack's OFC with evidence links at the OFC. Its heap is half
+  # of OFE_MEMORY.
+  ofe:
+    image: *ofe-image
+    restart: unless-stopped
+    command: ["ofe", "serve"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      PORT: "8080"
+      OFE_BIND: 0.0.0.0
+      OFE_DATA_DIR: /var/lib/ofe/data
+      OFE_JOB_DIR: /var/lib/ofe/jobs
+      OFE_CHECKS_RUNNER: remote
+      OFE_ISSUER: ${OFF_DEPLOY_URL_OFE:?the CLI passes the OFE's public URL}
+      OFE_PUBLIC_BASE_URL: ${OFF_DEPLOY_URL_OFE:?the CLI passes the OFE's public URL}
+      OFE_REPORT_ID_BASE: ${OFF_DEPLOY_URL_OFE:?the CLI passes the OFE's public URL}reports/
+      OFE_SIGNING_KEY_FILE: /run/secrets/ofe-signing-key
+      OFE_KEY_HISTORY_FILE: /var/lib/ofe/keys/history.json
+      HEALTH_TOKEN_FILE: /run/secrets/ofe-health-token
+      OFE_GATEWAY_ISSUER: ${OFF_DEPLOY_ISSUER:?the CLI passes the issuer derived from the host names}
+      OFE_GATEWAY_AUDIENCE: ${OFF_DEPLOY_AUDIENCE_OFE:?the CLI passes the OFE's audience}
+      OFE_GATEWAY_JWKS_URL: ${OFF_DEPLOY_URL_AUTH:?the CLI passes the token server's public URL}.well-known/jwks.json
+      OFE_OFC_BASE_URL: ${OFF_DEPLOY_URL_OFC:?the CLI passes the OFC's public URL}
+      OFE_OFC_TOKEN_FILE: /run/ofe-ofc-token/token
+      OFE_EVIDENCE_BASE_URL: ${OFF_DEPLOY_URL_OFC:?the CLI passes the OFC's public URL}artifacts/sha256/
+      OFE_METRICS_ENABLED: "false"
+      JAVA_OPTS: "-Xmx${OFF_DEPLOY_OFE_HEAP:?the CLI passes the OFE's heap} -XX:+ExitOnOutOfMemoryError"
+    secrets:
+      - ofe-signing-key
+      - ofe-health-token
+    volumes:
+      - ofe-data:/var/lib/ofe/data
+      - ofe-jobs:/var/lib/ofe/jobs
+      - ofe-keys:/var/lib/ofe/keys
+      - ofe-ofc-token:/run/ofe-ofc-token:ro
+    networks:
+      - default
+    labels: *ofe-revision
+    mem_limit: ${OFE_MEMORY:?OFE_MEMORY}
+    healthcheck:
+      # Liveness only; the image has no curl, so its Python 3 makes the request.
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/livez', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    depends_on:
+      runner:
+        condition: service_healthy
+      token-refresh:
+        condition: service_healthy
     logging: *logging
 
   ofc:
@@ -244,6 +407,10 @@ networks:
     internal: true
 
 volumes:
+  ofe-data:
+  ofe-jobs:
+  ofe-keys:
+  ofe-ofc-token:
   postgres-data:
   ofc-blobs:
   caddy-data:
@@ -251,6 +418,12 @@ volumes:
   caddy-ca:
 
 secrets:
+  ofe-signing-key:
+    file: ./secrets/ofe-signing-key
+  ofe-health-token:
+    file: ./secrets/ofe-health-token
+  ofe-client-secret:
+    file: ./secrets/ofe-client-secret
   postgres-password:
     file: ./secrets/postgres-password
   ofc-db-password:
@@ -282,7 +455,8 @@ configs:
       }
 
       # Every site: X-Request-Id taken over when it is 1 to 128 characters of [A-Za-z0-9._-],
-      # otherwise generated, and returned; /health of a service is never published; bodies are
+      # otherwise generated, and returned; /health and /metrics of a service are never published
+      # (the OFE's job API answers through unchanged, e.g. its own 503); bodies are
       # streamed unchanged. Caddy trusts no client's X-Forwarded-For (no trusted_proxies) and sets the
       # address it saw.
       (service) {
@@ -292,13 +466,19 @@ configs:
       		header ?X-Request-Id {http.request.header.X-Request-Id}
       		respond /health 404
       		respond /health/* 404
+      		respond /metrics 404
+      		respond /metrics/* 404
       		reverse_proxy {args[0]}
       	}
       }
 
       # HTTP_PORT only redirects to HTTPS
-      http://${OFF_DEPLOY_HOST_OFC}, http://${OFF_DEPLOY_HOST_OVA}, http://${OFF_DEPLOY_HOST_AUTH} {
+      http://${OFF_DEPLOY_HOST_OFE}, http://${OFF_DEPLOY_HOST_OFC}, http://${OFF_DEPLOY_HOST_OVA}, http://${OFF_DEPLOY_HOST_AUTH} {
       	redir https://{host}${OFF_DEPLOY_HTTPS_PORT_SUFFIX:-}{uri} 308
+      }
+
+      ${OFF_DEPLOY_HOST_OFE} {
+      	import service ofe:8080
       }
 
       ${OFF_DEPLOY_HOST_OFC} {
