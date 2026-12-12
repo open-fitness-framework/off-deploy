@@ -66,6 +66,7 @@ class StackCommandsTest {
   private InputStream in = new ByteArrayInputStream(new byte[0]);
   private boolean terminal;
   private @Nullable String hostname = "cli-container";
+  private boolean stopSleeping;
 
   /** Records the command lines and answers them. */
   static final class FakeCommands implements Commands {
@@ -152,7 +153,12 @@ class StackCommandsTest {
             in,
             terminal,
             hostname,
-            millis -> clock.now = clock.now.plusMillis(millis));
+            millis -> {
+              if (stopSleeping) {
+                throw new InterruptedException("stopped");
+              }
+              clock.now = clock.now.plusMillis(millis);
+            });
     CliContext context =
         new CliContext(
             environment,
@@ -262,6 +268,35 @@ class StackCommandsTest {
             "Token endpoint https://auth.localhost:18443/token",
             "JWKS           https://auth.localhost:18443/.well-known/jwks.json",
             "off-deploy ca");
+  }
+
+  // AC-13, AC-16: the command behind the token-refresh service; its cadence is TokenRefreshTest's
+
+  @Test
+  void tokenRefreshNeedsItsSettingsAndStopsWhenInterrupted() throws Exception {
+    assertThat(run("token", "refresh")).isEqualTo(2);
+    assertThat(err.toString()).contains("ERROR SETTING_MISSING", "OFF_DEPLOY_REFRESH_TOKEN_URL");
+
+    Path secret = temp.resolve("client-secret");
+    Files.writeString(secret, "not-a-real-secret-" + System.nanoTime() + "\n");
+    Path token = temp.resolve("token/token");
+    Files.createDirectories(token.getParent());
+    environment.put("OFF_DEPLOY_REFRESH_TOKEN_URL", "http://127.0.0.1:1/token");
+    environment.put("OFF_DEPLOY_REFRESH_CLIENT_ID", "ofe");
+    environment.put("OFF_DEPLOY_REFRESH_CLIENT_SECRET_FILE", secret.toString());
+    environment.put("OFF_DEPLOY_REFRESH_AUDIENCE", "ofc");
+    environment.put("OFF_DEPLOY_REFRESH_TOKEN_FILE", token.toString());
+    stopSleeping = true;
+    try {
+      assertThat(run("token", "refresh")).isZero();
+    } finally {
+      assertThat(Thread.interrupted()).isTrue();
+    }
+    assertThat(Files.exists(token)).isFalse();
+
+    environment.put("OFF_DEPLOY_REFRESH_AUDIENCE", "nobody");
+    assertThat(run("token", "refresh")).isEqualTo(2);
+    assertThat(err.toString()).contains("ERROR SETTING_INVALID", "OFF_DEPLOY_REFRESH_AUDIENCE");
   }
 
   // AC-1 (Engine line and note), AC-7 (revision of ofe and runner), AC-9 (issuer recorded before
