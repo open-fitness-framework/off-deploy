@@ -119,13 +119,14 @@ class StackIT {
   }
 
   /** One HTTPS request through the proxy with curl, trusting only the stack's internal CA. */
+  @SuppressWarnings("ArrayRecordComponent") // a test value, compared with isEqualTo on its bytes
   record Http(int status, String headers, byte[] body) {
     String text() {
       return new String(body, StandardCharsets.UTF_8);
     }
 
     @Nullable String header(String name) {
-      for (String line : headers.split("\r?\n")) {
+      for (String line : headers.lines().toList()) {
         int colon = line.indexOf(':');
         if (colon > 0 && line.substring(0, colon).equalsIgnoreCase(name)) {
           return line.substring(colon + 1).strip();
@@ -317,7 +318,7 @@ class StackIT {
     assertThat(config.code()).as(config.toString()).isZero();
     for (String line : config.out().lines().toList()) {
       String trimmed = line.strip();
-      if (trimmed.startsWith("image: ") && !trimmed.contains(RELEASE.split(":")[0] + ":")) {
+      if (trimmed.startsWith("image: ") && !trimmed.contains("localhost:5000/")) {
         Result pull = docker("pull", trimmed.substring("image: ".length()));
         assertThat(pull.code()).as(pull.toString()).isZero();
       }
@@ -373,7 +374,7 @@ class StackIT {
             "--format",
             "{{.Names}} {{.Ports}}");
     for (String line : ports.out().strip().lines().toList()) {
-      for (String mapping : line.split(",")) {
+      for (String mapping : List.of(line.replace(", ", ",").split(",", -1))) {
         if (mapping.contains("->")) {
           assertThat(mapping).as(line).containsAnyOf(":18080->", ":18443->");
         }
