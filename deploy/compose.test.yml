@@ -40,6 +40,14 @@ x-token-server: &token-server
       condition: service_completed_successfully
 
 services:
+  # PROJ-6: a local registry for the stack E2E test (StackIT). It pushes the freshly built image
+  # (IMAGE) here, so that `off-deploy setup` pulls a release with a digest as on an operator's host.
+  # Only reachable from the runner; no credentials.
+  registry:
+    image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+    ports:
+      - "127.0.0.1:5000:5000"
+
   # One-shot: creates the signing key in the volume, as `off-deploy token rotate` does in a deployment folder
   keygen:
     image: ${IMAGE}
