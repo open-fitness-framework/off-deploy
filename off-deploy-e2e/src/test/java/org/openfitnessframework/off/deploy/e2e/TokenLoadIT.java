@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * AC-24: 1,000 token requests from 20 parallel clients over 100 accounts, against the token server
- * with the limits of docs/operations.md (256 MB, 0.25 vCPU in deploy/compose.test.yml).
+ * with the limits of docs/operations.md (256 MB, 0.5 vCPU in deploy/compose.test.yml).
  */
 class TokenLoadIT {
 
