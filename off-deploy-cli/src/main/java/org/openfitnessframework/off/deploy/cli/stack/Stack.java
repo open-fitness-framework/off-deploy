@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.deploy.cli.folder.CoreRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.DockerHost;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
@@ -88,7 +89,7 @@ public final class Stack {
     Map<String, String> services = new LinkedHashMap<>();
     services.put("ofc", StackRegistration.OFC_HEALTH_TOKEN);
     services.put("ova", StackRegistration.OVA_HEALTH_TOKEN);
-    services.put("token-server", "token-server-health-token");
+    services.put("token-server", CoreRegistration.HEALTH_TOKEN);
     return java.util.Collections.unmodifiableMap(services);
   }
 

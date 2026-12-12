@@ -10,7 +10,7 @@
 
 | Environment | Host | Domain | Port (127.0.0.1) | Trigger | Data |
 |---|---|---|---|---|---|
-| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`: the token server of the built image; its signing key is generated at test time by the image (`token rotate`) into a throw-away volume, `accounts.yaml` is the test file `deploy/test/accounts.yaml` (100 test clients and one removed one, PROJ-4) with the hashes of their secrets in `deploy/test/client-secrets` (the E2E tests derive the secrets from the client ids at test time), the token settings are those of a local-mode stack (`https://auth.localhost/`, `https://ofe|ofc|ova.localhost/`, `STACK_ORG` `local`), the token server runs with its limits of 256 MB and 0.5 vCPU (the load test of PROJ-4 measures within them), the health token the test value in `deploy/test/health-token`; a second token server on port 8081 reads `deploy/test/accounts-broken.yaml`, which does not parse, so the E2E tests see a failed critical component (PROJ-3) |
+| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`: the token server of the built image; its signing key is generated at test time by the image (`token rotate`) into a throw-away volume, `accounts.yaml` is the test file `deploy/test/accounts.yaml` (100 test clients and one removed one, PROJ-4) with the hashes of their secrets in `deploy/test/client-secrets` (the E2E tests derive the secrets from the client ids at test time), the token settings are those of a local-mode stack (`https://auth.localhost/`, `https://ofe|ofc|ova.localhost/`, `STACK_ORG` `local`), the token server runs with its limits of 256 MB and 0.5 vCPU (the load test of PROJ-4 measures within them), the health token the test value in `deploy/test/health-token`; a second token server on port 8081 reads `deploy/test/accounts-broken.yaml`, which does not parse, so the E2E tests see a failed critical component (PROJ-3); a local registry (`registry:3`, pinned) on `127.0.0.1:5000`, to which the stack end-to-end test (PROJ-6) pushes the built image and from which it runs a whole stack with `off-deploy setup` and `up` in local mode on the ports 18080 and 18443 (generated secrets, a MinIO with object lock from the test's `compose.override.yml`, the test value `test-only-minio-password`), and removes it with its volumes afterwards |
 
 Staging, production, hosts, domains and ports belong to each operator's deployment. `environments` in `.factory/delivery.json` keeps only `test`. A hosted demo stack, if one comes, gets its own deployment repository.
 
@@ -23,12 +23,13 @@ Server provisioning: none in this project (`provisioning` is left out of `.facto
 - **Target tier later:** none for this project.
 - **Capacity of the factory server:** not applicable; nothing of off-deploy runs on the factory server.
 - **Image:** the CI image built by the delivery pipeline is `linux/amd64` only and never pushed. The published image comes from the release workflow (factory-pipelines release component), tagged `X.Y.Z` and `X.Y`, never `latest`.
-- **Ports:** token server HTTP on container port `8080`, reached only through the stack's Caddy; management port `9464` for metrics when enabled, never published.
+- **Ports:** the proxy publishes `HTTP_PORT` (default 80) and `HTTPS_PORT` (default 443) on the host, nothing else; domain mode needs 80 and 443. Token server, OFC and OVA answer HTTP on container port `8080`, reached only through the stack's Caddy; management port `9464` for metrics when `METRICS=on`, only on the internal network `<STACK_NAME>-metrics`, never published.
 - **Resources per instance:**
   - **token server:** 256 MB memory limit, 0.5 vCPU (raised from 0.25 by PROJ-4, AC-24); one instance per stack; no writable volume, only read-only mounts of `accounts.yaml` and `secrets/`; stateless, so several instances could run side by side;
   - **CLI:** runs on demand in a short-lived container, started by the host wrapper `off-deploy` (printed by `off-deploy wrapper`) as root with the host's Docker socket and the deployment folder mounted at the same absolute path; `setup` and `check` start one more short container of the same image, without network, to measure the free disk;
   - **backup service:** 512 MB, runs restic and `pg_dump` on a schedule;
   - **one-shot containers** (`ofc-migrate`, `ova-migrate`, CLI runs): short-lived, outside the sum below.
+- **Memory limits as settings** (PROJ-6): `PROXY_MEMORY` (128M), `OFC_MEMORY` (512M), `OVA_MEMORY` (1G), `POSTGRES_MEMORY` (1G), `TOKEN_SERVER_MEMORY` (256M) in `.env`, at least 64M each; the token server's 0.5 vCPU is fixed in the bundle. The one-shot steps of `up` (`ofc-blobs-init`, `ofc-migrate`, `ova-migrate`, `ca-export`) run without a limit of their own and end before the services start.
 - **Host for a whole stack** (defaults of the bundle, all settings): proxy 128 MB, ofe 1 GB, runner 2.5 GB, ofc 512 MB, ova 1 GB, postgres 1 GB, token server 256 MB, backup 512 MB, about 7 GB in all. Minimum host 8 GB RAM, 4 vCPU, 40 GB disk; recommended 16 GB and about 12 GB free disk per concurrent 5 GB GML job.
 
 ## 3. State, backup and restore
@@ -47,7 +48,14 @@ Server provisioning: none in this project (`provisioning` is left out of `.facto
 | file | `jwks.json` | the token server's public JWKS, derived from the keys and regenerated by `off-deploy token jwks` | – | no, derived from `secrets/token-keys` |
 | file | the OFE's OFC token (`OFE_OFC_TOKEN_FILE`) | the short-lived `ofc:publish` token off-deploy keeps fresh for the OFE | – | no, minted again from the token keys |
 | directory | check-pack directories | the unpacked plug-in JARs, artifacts and definitions shared read-only by `ofe`, `runner` and `ova` | – | no, rebuilt from `packs.yaml` after a restore or upgrade |
-| volume | Caddy data | the proxy's certificates (domain mode) and its internal certificate authority (local mode) | – | optional: domain mode obtains new certificates (subject to the CA's rate limits); in local mode a new internal CA means the services get the new root certificate on the next start |
+| file | `secrets/postgres-password` | the password of the stack's PostgreSQL superuser `postgres` (256 random bits, base64url; mode `0600`, owner `10001:10001`; written once by `off-deploy setup`, PROJ-6); used only by PostgreSQL's first start, which also creates the roles below | – | recommended, the same way as `secrets/token-keys`: PostgreSQL keeps the password it was created with |
+| file | `secrets/ofc-db-password`, `secrets/ova-db-password` | the passwords of the roles `ofc` and `ova`, each owning its database (as above, PROJ-6) | – | recommended, as above: the roles keep the passwords they were created with |
+| file | `secrets/ofc-health-token`, `secrets/ova-health-token` | the tokens for the OFC's and the OVA's `/health` (as above, PROJ-6); `off-deploy status` reads them | – | no: delete one, run `off-deploy setup` and `up` for a new one |
+| file | `secrets/s3-secret-key` | the secret access key of `S3_ACCESS_KEY_ID`, only with `OFC_BLOB_STORE=s3`; provided by the operator with `off-deploy secret set s3-secret-key` (from standard input; mode `0600`, owner `10001:10001`), never by `setup` (PROJ-6) | – | no: the operator's store holds it; set it again after a restore |
+| volume | `postgres-data` | the stack's PostgreSQL 19 with the databases `ofc` and `ova` (their content: the services' `docs/operations.md`); a volume of another major version is never converted | – | yes, by the backup service (PROJ-10) |
+| volume | `ofc-blobs` | the OFC's artifact bytes with `OFC_BLOB_STORE=file` (default); with `s3` the operator's bucket holds them | – | yes, by the backup service (PROJ-10); a bucket is the operator's |
+| volume | `caddy-config`, `caddy-ca` | Caddy's autosave configuration; the copy of the internal root certificate the token server reads in local mode (written by `up`) | – | no, written again by `up` |
+| volume | Caddy data (`caddy-data`) | the proxy's certificates (domain mode) and its internal certificate authority (local mode) | – | optional: domain mode obtains new certificates (subject to the CA's rate limits); in local mode a new internal CA means the services get the new root certificate on the next start |
 
 - **Backup and restore:** up to each operator's deployment. What to back up is in the last column; what is lost without it:
   - without `.env`, `compose.override.yml`, `accounts.yaml` or `packs.yaml` the deployment has to be configured again by hand; that is why they belong in the deployment repository's git.
@@ -94,7 +102,7 @@ A change of a component between up and down is logged once, with the file proble
 Logs, metrics, heartbeats and alerts are set up by each operator's deployment; here `observability.enabled` is `false` and `watchdog.provider` is `none`. The bundle ships no log or metrics stack. What off-deploy provides for them:
 
 - **Logs:** one JSON line per event on stdout, with named events (token issued, client refused, key rotated, accounts reloaded) and `X-Request-Id`. Never tokens, client secrets, key material or claim values beyond `sub`. Built so far (PROJ-4): plain lines on stderr with `event=token_issued` (client id, audience, `kid`, request id) and `event=client_refused` (client id or `(not a valid client id)`, request id, reason `unknown_client`, `removed_client` or `wrong_secret`); a request without a valid `X-Request-Id` gets a generated one, which the answer carries. The JSON format is known debt (`docs/architecture.md`, section 9).
-- **App metrics (`/metrics`):** off by default; with `OFF_DEPLOY_METRICS_ENABLED=true` on the management port `9464` (`OFF_DEPLOY_METRICS_PORT`). No `sub` or client as a metric label. An optional Compose profile of the bundle exposes the services' and the token server's metrics ports on an internal network for the operator's own Prometheus.
+- **App metrics (`/metrics`):** off by default. `METRICS=on` in `.env` (PROJ-6) sets `OFC_METRICS_ENABLED`, `OVA_METRICS_ENABLED` and the token server's `OFF_DEPLOY_METRICS_ENABLED` to `true` on port `9464` and attaches the three services to the internal network `<STACK_NAME>-metrics`, which the operator's Prometheus container joins (targets `ofc:9464`, `ova:9464`, `token-server:9464`); nothing is published on the host. The token server's metrics: `off_deploy_tokens_issued_total{audience}`, `off_deploy_clients_refused_total{reason}`, `off_deploy_http_requests_total{route,method,status}` (fixed routes, others `unmatched`), `off_deploy_build_info{version,commit}` and the JVM's metrics. No `sub` or client as a metric label.
 - **Heartbeat:** `/readyz` (section 4).
 
 ## 6. Secrets
@@ -106,6 +114,10 @@ No Infisical project here: each operator's deployment provides the values. `off-
 | `HEALTH_TOKEN_FILE` | access to `/health` of the token server; in a deployment folder the file `secrets/token-server-health-token`, generated by `off-deploy setup` |
 | `OFF_DEPLOY_TOKEN_KEYS_FILE` | the token signing keys (private JWKs); default `secrets/token-keys` in the deployment folder |
 | `OFF_DEPLOY_CLIENT_SECRETS_FILE` | hashes of the client secrets |
+| `postgres-password` | the stack's PostgreSQL superuser password, `secrets/postgres-password`, generated by `setup` (PROJ-6) |
+| `ofc-db-password`, `ova-db-password` | the passwords of the database roles `ofc` and `ova`, generated by `setup`, mounted as `OFC_DATABASE_PASSWORD_FILE` and `OVA_DATABASE_PASSWORD_FILE` (PROJ-6) |
+| `ofc-health-token`, `ova-health-token` | the OFC's and the OVA's `HEALTH_TOKEN_FILE`, generated by `setup` (PROJ-6) |
+| `s3-secret-key` | the OFC's `OFC_S3_SECRET_ACCESS_KEY_FILE` with `OFC_BLOB_STORE=s3`; provided by the operator with `off-deploy secret set s3-secret-key` (e.g. `infisical secrets get S3_SECRET_KEY --plain \| off-deploy secret set s3-secret-key`); `check` and `up` exit 2 naming that command while it is missing. Run `off-deploy up` after changing it: the OFC is recreated with the new file (PROJ-6) |
 
 Not a secret, but read the same way: `OFF_DEPLOY_ACCOUNTS_FILE` names `accounts.yaml` when it is not in the deployment folder (the image's working directory `/deployment`).
 
@@ -130,7 +142,7 @@ The convention's `HEALTH_TOKEN` variable is never read: the token comes only fro
 The secrets of the stack's services (OFE signing key, health tokens, database passwords, the OFE's OFC token) are listed in the services' own `docs/operations.md`, section 6; the bundle generates and mounts them the same way.
 
 Secrets of the bundle's own parts, whose names the feature that builds them fixes and adds to this table:
-- the PostgreSQL superuser password of the stack's `postgres` instance (PROJ-6);
+- the PostgreSQL superuser password of the stack's `postgres` instance: `postgres-password` (PROJ-6, in the table above);
 - the restic repository password and the credentials of the backup target, e.g. S3 keys or an SFTP key (PROJ-10). The operator keeps a copy of the restic repository password outside the host; without it no backup can be restored.
 
 ## 7. Feature flags

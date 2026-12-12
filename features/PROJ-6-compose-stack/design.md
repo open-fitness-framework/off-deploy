@@ -2,7 +2,7 @@
 
 **Spec:** [spec.md](spec.md)
 
-**Architecture impact:** Building blocks: the Compose bundle grows from the token server to the whole stack without the OFE (proxy, PostgreSQL, OFC and OVA with their migrations, two small one-shot helpers) in four Compose files; the CLI gets the stack commands (`up`, `down`, `logs`, `status`, `ca`, `config`, `secret set`) in a new package `…cli.stack`; the token server gets `/metrics`. Key flows: new flow "start of the stack" (no longer planned) and "operator secret piped in". Data and state: new secrets in `secrets/` (PostgreSQL passwords, OFC and OVA health tokens, the operator's `s3-secret-key`), new volumes `postgres-data`, `ofc-blobs`, `caddy-data`, `caddy-config`, `caddy-ca`; the services' data is no longer planned. Interfaces: new commands, the token server's `/metrics` (no longer planned), the proxy's public routes, the metrics network `<STACK_NAME>-metrics`; the CLI now consumes the OFC and OVA images, Caddy and PostgreSQL, and their `/readyz` and `/health`. Cross-cutting: issuer and audiences carry `HTTPS_PORT` when it is not 443. Records: new `docs/decisions/PROJ-6-settings-and-secrets-are-registered.md` replaces `docs/decisions/PROJ-5-settings-and-secrets-are-registered.md` (as the spec demands); new `docs/decisions/PROJ-6-cli-reaches-the-stack-on-its-private-network.md`.
+**Architecture impact:** Building blocks: the Compose bundle grows from the token server to the whole stack without the OFE (proxy, PostgreSQL, OFC and OVA with their migrations, two small one-shot helpers) in three Compose files; the CLI gets the stack commands (`up`, `down`, `logs`, `status`, `ca`, `config`, `secret set`) in a new package `…cli.stack`; the token server gets `/metrics`. Key flows: new flow "start of the stack" (no longer planned) and "operator secret piped in". Data and state: new secrets in `secrets/` (PostgreSQL passwords, OFC and OVA health tokens, the operator's `s3-secret-key`), new volumes `postgres-data`, `ofc-blobs`, `caddy-data`, `caddy-config`, `caddy-ca`; the services' data is no longer planned. Interfaces: new commands, the token server's `/metrics` (no longer planned), the proxy's public routes, the metrics network `<STACK_NAME>-metrics`; the CLI now consumes the OFC and OVA images, Caddy and PostgreSQL, and their `/readyz` and `/health`. Cross-cutting: issuer and audiences carry `HTTPS_PORT` when it is not 443. Records: new `docs/decisions/PROJ-6-settings-and-secrets-are-registered.md` replaces `docs/decisions/PROJ-5-settings-and-secrets-are-registered.md` (as the spec demands); new `docs/decisions/PROJ-6-cli-reaches-the-stack-on-its-private-network.md`.
 
 ## A) Components
 ```
@@ -13,13 +13,14 @@ Compose bundle (off-deploy-cli/src/main/resources/bundle/, inside the image)
 |   |                      X-Request-Id checked or generated, network aliases of the public host names
 |   +-- postgres           one PostgreSQL 19, runs as 10001; first start creates the roles and
 |   |                      databases ofc and ova from the password files (init script inline)
-|   +-- ofc-migrate        `ofc migrate`, one-shot (profile "migrate": only `up` runs it, explicitly)
+|   +-- ofc-migrate        `ofc migrate`, one-shot (profile "steps": only `up` runs it, explicitly)
 |   +-- ova-migrate        `ova migrate`, one-shot (same)
-|   +-- ofc-blobs-init     one-shot: makes the file store volume writable for 10001
+|   +-- ofc-blobs-init     one-shot (same): makes the file store volume writable for 10001
+|   +-- ca-export          one-shot (same), local mode only: copies Caddy's internal root certificate
+|   |                      into the volume caddy-ca, which the token server reads (OFF_DEPLOY_CA_FILE,
+|   |                      passed empty in domain mode)
 |   +-- ofc, ova           the services, configured only through their documented settings
 |   +-- token-server       as before, plus health token, public JWKS URL, metrics settings
-+-- compose.local.yml      local mode: ca-export (copies Caddy's internal root certificate into the
-|                          volume caddy-ca) and the token server trusting it (OFF_DEPLOY_CA_FILE)
 +-- compose.s3.yml         OFC_BLOB_STORE=s3: the S3 settings and the s3-secret-key file for the OFC
 +-- compose.metrics.yml    METRICS=on: metrics on, network <STACK_NAME>-metrics (internal) joined by
                            ofc, ova and token-server
@@ -73,7 +74,7 @@ New secrets in `secrets/` (mode `0600`, owner `10001:10001`): generated once by 
 New volumes of the stack's Compose project: `postgres-data` (databases `ofc` and `ova`), `ofc-blobs` (file store), `caddy-data` (certificates, internal CA), `caddy-config`, `caddy-ca` (copy of the internal root certificate, derived). `down` keeps them all.
 
 ## C) Technical Decisions
-- **The bundle is four Compose files the CLI chooses by settings** (AC-4, AC-16, AC-26, AC-10): local mode, S3 and metrics each add a file; the base file alone is a valid stack. Caddyfile and PostgreSQL init script are inline `configs` of the Compose file, so the bundle needs no file on the host and `docker compose config` shows the generated Caddy configuration (AC-4). An operator's `compose.override.yml` is added last.
+- **The bundle is three Compose files the CLI chooses by settings** (AC-4, AC-16, AC-26): S3 and metrics each add a file, local mode differs only by variables the CLI passes (`OFF_DEPLOY_CADDY_CERTIFICATES`, `OFF_DEPLOY_CA_FILE`) and the step `ca-export` it runs; the base file alone is a valid stack. Caddyfile and PostgreSQL init script are inline `configs` of the Compose file, so the bundle needs no file on the host and `docker compose config` shows the generated Caddy configuration (AC-4). An operator's `compose.override.yml` is added last.
 - **Compose runs with the folder as project directory, STACK_NAME as project name and the values from the CLI** (AC-1, AC-9): the CLI passes every setting plus the derived values (host names, public URLs with the port, issuer, audiences, Caddy's certificate mode) as environment of `docker compose` and an empty env file, so Compose and `check` read `.env` the same way.
 - **Migrations first, then the stack** (AC-1, AC-6): `up` runs `check`, pulls missing images (`--policy missing`: images are pinned by digest), runs `ofc-migrate` and `ova-migrate` with `docker compose run --rm` (PostgreSQL starts as their dependency), and only when both succeed `docker compose up -d --remove-orphans`. A failed migration stops `up` before any service starts, naming it with its last 20 log lines.
 - **`up` changes only what changed** (AC-5): `docker compose up -d` recreates only services whose configuration changed; the environment passed is the same on every run. A replaced `s3-secret-key` changes a label of the OFC (inode and time of the file, never its content), so the next `up` restarts exactly the OFC (EC-7).
@@ -103,7 +104,7 @@ No new server. The CLI drives Docker Compose; the services are the released OFC 
 - **New secrets (names only):** none for this repository. In an operator's folder: `secrets/postgres-password`, `secrets/ofc-db-password`, `secrets/ova-db-password`, `secrets/ofc-health-token`, `secrets/ova-health-token` (generated), `secrets/s3-secret-key` (operator, S3 only); listed in `docs/operations.md` section 6.
 - **Feature flag:** none (the stack is new; nothing switches on for existing stacks).
 - **Changed limits:** none of the token server's. The memory limits of section 2 become settings with the same defaults.
-- **Checks:** `compose-bundle` in `.factory/setup.json` checks all four bundle files together; `compose-test` gets the registry. `deploy/compose.test.yml` changes (pipeline configuration, listed in the PR).
+- **Checks:** `compose-bundle` in `.factory/setup.json` (`scripts/check-bundle`) renders the base file alone and all three bundle files together with every variable the CLI sets; `compose-test` gets the registry. `deploy/compose.test.yml` changes (pipeline configuration, listed in the PR).
 
 ## G) Cost drivers
 - **AC-8 (real tokens through the proxy):** gateway settings of OFC and OVA pointing to the token server, the CI stack test · listed.
@@ -130,7 +131,7 @@ At the load from the spec (one stack per host, a few publishers and agents, uplo
 ## Decision Log
 - **Settings and secrets stay registered per feature; a secret may be provided by the operator, has then no generator, and is required only when a setting has a certain value; `check` names `off-deploy secret set <name>`** | **Simpler alternative:** keep PROJ-5's record and generate every secret | **Why not enough:** an S3 key belongs to the operator and cannot be generated; the spec's Technical Constraints demand the replacement (2026-12-12) → record docs/decisions/PROJ-6-settings-and-secrets-are-registered.md
 - **The CLI joins its own container to `<STACK_NAME>_default` to reach `/readyz` and `/health` of the services; nothing of them is published for it** | **Simpler alternative:** publish the services' ports on 127.0.0.1, or route `/health` through the proxy | **Why not enough:** AC-11 forbids both; later commands (`pack install`, `backup`, `upgrade`) reach the services the same way (2026-12-12) → record docs/decisions/PROJ-6-cli-reaches-the-stack-on-its-private-network.md
-- **Bundle as four Compose files chosen by the CLI** | **Simpler alternative:** one file with every variant switched by variables | **Why not enough:** a secret file mounted for S3 must not exist in file mode, and a network for metrics must not exist with metrics off (2026-12-12)
+- **Bundle as three Compose files chosen by the CLI** | **Simpler alternative:** one file with every variant switched by variables | **Why not enough:** a secret file mounted for S3 must not exist in file mode, and a network for metrics must not exist with metrics off (2026-12-12)
 - **Migrations with `docker compose run` before `up`, in a profile** | **Simpler alternative:** `depends_on` with `service_completed_successfully` | **Why not enough:** Compose would start the OVA while the OFC's migration fails, and run each migration again whenever `up` restarts the one-shot (AC-6) (2026-12-12)
 - **Same port numbers inside the proxy, public host names as network aliases** | **Simpler alternative:** an internal JWKS URL for `jwks-published` | **Why not enough:** AC-10 demands the JWKS served through the proxy; the public URL must work from inside (2026-12-12)
 - **The internal root certificate reaches the token server through a one-shot copy into a volume** | **Simpler alternative:** mount Caddy's data volume into the token server | **Why not enough:** that volume holds the CA's private key (2026-12-12)
