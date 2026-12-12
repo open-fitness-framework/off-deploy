@@ -220,6 +220,28 @@ class ClientCommandsTest {
     assertThat(run("check")).as(err::toString).isZero();
   }
 
+  // PROJ-7 AC-17: the OFE's account is not the operator's to change
+
+  @Test
+  void theReservedAccountCannotBeAddedRotatedOrRemoved() throws Exception {
+    byte[] accounts = Files.readAllBytes(accountsFile());
+    byte[] hashes = Files.readAllBytes(secretsFile());
+    byte[] secret = Files.readAllBytes(folder.resolve("secrets/ofe-client-secret"));
+
+    for (String[] call :
+        List.of(
+            new String[] {"client", "add", "ofe", "--roles", "ofc:publish"},
+            new String[] {"client", "secret", "ofe"},
+            new String[] {"client", "remove", "ofe", "--yes"})) {
+      assertThat(run(call)).as(String.join(" ", call)).isEqualTo(2);
+      assertThat(err.toString()).startsWith("ERROR CLIENT_RESERVED:").contains("ofe");
+      assertThat(out.toString()).isEmpty();
+    }
+    assertThat(Files.readAllBytes(accountsFile())).isEqualTo(accounts);
+    assertThat(Files.readAllBytes(secretsFile())).isEqualTo(hashes);
+    assertThat(Files.readAllBytes(folder.resolve("secrets/ofe-client-secret"))).isEqualTo(secret);
+  }
+
   // AC-7, AC-23
 
   @Test

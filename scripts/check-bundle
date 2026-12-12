@@ -38,4 +38,60 @@ render() {
 render -f "$bundle/compose.yml"
 render -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.s3.yml" \
   -f "$bundle/compose.metrics.yml"
+
+json() {
+  docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
+    "$@" config --format json
+}
+
+# Fails with the message if the jq expression is not true for the configuration.
+expect() {
+  config=$1 message=$2 expression=$3
+  if [ "$(jq "$expression" "$config")" != true ]; then
+    echo "bundle: $message" >&2
+    exit 1
+  fi
+}
+
+json -f "$bundle/compose.yml" >"$work/domain.json"
+json -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.metrics.yml" \
+  >"$work/local.json"
+for config in "$work/domain.json" "$work/local.json"; do
+  expect "$config" "every long-running service has a memory limit and together they stay within 7 GB" \
+    '[.services[] | select(.profiles == null)] | all(.mem_limit != null)
+      and (map(.mem_limit | tonumber) | add) <= 7000000000'
+  expect "$config" "only the proxy publishes ports" \
+    '[.services | to_entries[] | select(.value.ports != null) | .key] == ["proxy"]'
+  expect "$config" "the runner is hardened and runs the OFE's image" \
+    '.services.runner.image == .services.ofe.image
+      and ([.services.ofe.volumes[] | select(.source == "ofe-jobs" and .read_only != true)]
+        | length) == 1
+      and (.services.runner
+        | .command == ["ofe", "runner"] and .user == "10002:10001"
+        and .network_mode == "none" and .read_only == true and .cap_drop == ["ALL"]
+        and (.security_opt | index("no-new-privileges:true")) != null
+        and .secrets == null and .tmpfs == null and .networks == null
+        and ([.environment | keys[] | select(startswith("OFE_"))]
+          - ["OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP", "OFE_CHECK_TIMEOUT",
+             "OFE_CHECK_PARALLELISM", "OFE_PLUGIN_DIR", "OFE_PLUGIN_ALLOWLIST"]) == []
+        and ([.volumes[] | select(.source == "ofe-jobs" and .read_only != true)] | length) == 1)'
+  expect "$config" "ofe and runner carry the same revision label" \
+    '.services.ofe.labels == .services.runner.labels
+      and .services.ofe.labels["org.open-fitness-framework.off-deploy.ofe-revision"] != null'
+  expect "$config" "only ofe (read-only) and token-refresh mount the OFE's OFC token" \
+    '[.services | to_entries[] | select(any(.value.volumes[]?; .source == "ofe-ofc-token"))
+      | .key] == ["ofe", "token-refresh"]
+      and any(.services.ofe.volumes[]; .source == "ofe-ofc-token" and .read_only == true)'
+done
+expect "$work/local.json" "local mode gives the OFE the internal CA for the OFC" \
+  '.services.ofe.environment.OFE_OFC_CA_FILE == "/run/caddy-ca/root.crt"'
+expect "$work/domain.json" "domain mode gives the OFE no CA file" \
+  '.services.ofe.environment.OFE_OFC_CA_FILE == null'
+expect "$work/local.json" "with METRICS=on the OFE serves metrics on 9464 in the metrics network" \
+  '.services.ofe.environment.OFE_METRICS_ENABLED == "true"
+    and .services.ofe.environment.OFE_METRICS_PORT == "9464"
+    and (.services.ofe.networks | has("metrics"))'
+expect "$work/domain.json" "with METRICS=off the OFE has no metrics" \
+  '.services.ofe.environment.OFE_METRICS_ENABLED != "true"
+    and ([.services[] | select(.networks != null and (.networks | has("metrics")))] | length) == 0'
 echo "bundle ok"
