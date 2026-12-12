@@ -1,5 +1,5 @@
 #!/bin/sh
-# Renders the Compose bundle the way the CLI passes it (base, s3 and metrics files) with every
+# Renders the Compose bundle the way the CLI passes it (base, local, s3 and metrics files) with every
 # variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
 # Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
 set -eu
@@ -11,7 +11,8 @@ trap 'rm -rf "$work"' EXIT
 export OFF_DEPLOY_IMAGE=check STACK_NAME=check STACK_ORG=local
 export HTTP_PORT=8080 HTTPS_PORT=8443 OFF_DEPLOY_HTTPS_PORT_SUFFIX=:8443
 export PROXY_MEMORY=128M OFC_MEMORY=512M OVA_MEMORY=1G POSTGRES_MEMORY=1G TOKEN_SERVER_MEMORY=256M
-for service in ofc ova auth; do
+export OFE_MEMORY=1G RUNNER_MEMORY=2.5G RUNNER_CPUS=2 OFF_DEPLOY_OFE_HEAP=512m OFF_DEPLOY_OFE_REVISION=check
+for service in ofe ofc ova auth; do
   upper=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
   export "OFF_DEPLOY_HOST_$upper=$service.localhost"
   export "OFF_DEPLOY_URL_$upper=https://$service.localhost:8443/"
@@ -35,5 +36,6 @@ render() {
 }
 
 render -f "$bundle/compose.yml"
-render -f "$bundle/compose.yml" -f "$bundle/compose.s3.yml" -f "$bundle/compose.metrics.yml"
+render -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.s3.yml" \
+  -f "$bundle/compose.metrics.yml"
 echo "bundle ok"

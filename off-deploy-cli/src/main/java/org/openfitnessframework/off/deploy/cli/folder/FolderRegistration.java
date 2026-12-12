@@ -34,4 +34,22 @@ public interface FolderRegistration {
   default List<SettingsRule> rules() {
     return List.of();
   }
+
+  /**
+   * The feature's checks of the folder beyond its settings (files, accounts).
+   *
+   * @return the checks
+   */
+  default List<FolderCheck> folderChecks() {
+    return List.of();
+  }
+
+  /**
+   * What the feature adds to the folder in {@code setup} after the secrets and accounts file.
+   *
+   * @return the steps, in order
+   */
+  default List<SetupStep> setupSteps() {
+    return List.of();
+  }
 }

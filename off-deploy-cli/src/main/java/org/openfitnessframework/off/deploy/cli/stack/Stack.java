@@ -19,6 +19,7 @@ import org.openfitnessframework.off.deploy.cli.folder.CoreRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.DockerHost;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
+import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
 import tools.jackson.core.JacksonException;
@@ -36,7 +37,26 @@ public final class Stack {
 
   /** The services {@code logs} accepts. */
   public static final List<String> LOG_SERVICES =
-      List.of("proxy", "postgres", "ofc", "ova", "token-server");
+      List.of("proxy", "postgres", "ofe", "runner", "token-refresh", "ofc", "ova", "token-server");
+
+  /** The services whose container's health counts for readiness, without an HTTP probe. */
+  static final List<String> CONTAINERS = List.of("proxy", "postgres", "runner", "token-refresh");
+
+  /** The note {@code up} prints in local mode, until the OFE can trust the internal CA. */
+  static final String LOCAL_JOB_NOTE =
+      "job API not available in local mode yet: the OFE cannot verify the token server's keys";
+
+  /** Checks or prepares something right before the services start; returns an error or null. */
+  @FunctionalInterface
+  public interface BeforeStart {
+    /**
+     * Runs before {@code docker compose up}.
+     *
+     * @param environment the folder's environment
+     * @return the error that stops {@code up}, or null to go on
+     */
+    @Nullable Finding run(StackEnvironment environment);
+  }
 
   /** Where the proxy keeps its internal CA's root certificate. */
   static final String ROOT_CERTIFICATE = "/data/caddy/pki/authorities/local/root.crt";
@@ -49,7 +69,7 @@ public final class Stack {
   private static final long POLL_MILLIS = 2000;
   private static final int LOG_LINES = 20;
 
-  private final StackEnvironment environment;
+  private StackEnvironment environment;
   private final StackTools tools;
   private final FolderTools folderTools;
   private final Path workDir;
@@ -87,6 +107,7 @@ public final class Stack {
 
   private static Map<String, String> services() {
     Map<String, String> services = new LinkedHashMap<>();
+    services.put("ofe", OfeRegistration.HEALTH_TOKEN);
     services.put("ofc", StackRegistration.OFC_HEALTH_TOKEN);
     services.put("ova", StackRegistration.OVA_HEALTH_TOKEN);
     services.put("token-server", CoreRegistration.HEALTH_TOKEN);
@@ -102,7 +123,11 @@ public final class Stack {
    */
   public static void writeBundle(StackEnvironment environment, Path workDir) throws IOException {
     for (String file :
-        List.of(StackEnvironment.BASE, StackEnvironment.S3, StackEnvironment.METRICS)) {
+        List.of(
+            StackEnvironment.BASE,
+            StackEnvironment.LOCAL,
+            StackEnvironment.S3,
+            StackEnvironment.METRICS)) {
       try (InputStream in = Stack.class.getResourceAsStream("/bundle/" + file)) {
         if (in == null) {
           throw new IOException("the bundle file " + file + " is missing from the release");
@@ -188,6 +213,17 @@ public final class Stack {
    * @return the exit code
    */
   public int up(Duration timeout) {
+    return up(timeout, environment -> null);
+  }
+
+  /**
+   * Pulls, migrates, starts and waits for readiness. {@code check} has run before.
+   *
+   * @param timeout how long to wait for readiness
+   * @param beforeStart runs right before the services start (e.g. records the OFE's issuer)
+   * @return the exit code
+   */
+  public int up(Duration timeout, BeforeStart beforeStart) {
     Instant start = clock.instant();
     Finding ports = portsInUse();
     if (ports != null) {
@@ -204,13 +240,27 @@ public final class Stack {
                   + firstLine(pulled.err() + "\n" + pulled.out())
                   + "). Check the network and the registry, then run off-deploy up again"));
     }
-    for (String step : List.of("ofc-blobs-init", "ofc-migrate", "ova-migrate")) {
+    for (String step : List.of("ofc-blobs-init", "ofe-init", "ofc-migrate", "ova-migrate")) {
       err.println("Running " + step + "…");
       err.flush();
       ProcessRunner.Result result = run(LONG, "run", "--rm", "-T", step);
       if (result.exitCode() != 0) {
         return stepFailed(step, result);
       }
+    }
+    if (environment.local()) {
+      Finding exported = exportCa();
+      if (exported != null) {
+        return fail(exported);
+      }
+    }
+    Finding revision = ofeRevision();
+    if (revision != null) {
+      return fail(revision);
+    }
+    Finding refused = beforeStart.run(environment);
+    if (refused != null) {
+      return fail(refused);
     }
     err.println("Starting the stack…");
     err.flush();
@@ -222,16 +272,6 @@ public final class Stack {
               "STACK_NOT_STARTED",
               "docker compose up failed (the lines above). Fix the cause and run off-deploy up"
                   + " again"));
-    }
-    if (environment.local()) {
-      ProcessRunner.Result exported = run(Duration.ofMinutes(3), "run", "--rm", "-T", "ca-export");
-      if (exported.exitCode() != 0) {
-        err.println(
-            "WARNING CA_NOT_EXPORTED: the proxy's internal root certificate could not be copied for"
-                + " the token server ("
-                + firstLine(exported.err())
-                + "); its jwks-published check stays down until the next off-deploy up.");
-      }
     }
     Finding joined = joinNetwork();
     if (joined != null) {
@@ -259,16 +299,81 @@ public final class Stack {
       waiting = notReady();
     }
     out.println("The stack is ready.");
+    out.println(String.format("%-14s %s", "Engine", environment.url("ofe")));
     out.println(String.format("%-14s %s", "Catalogue", environment.url("ofc")));
     out.println(String.format("%-14s %s", "Evaluator", environment.url("ova")));
     out.println(String.format("%-14s %stoken", "Token endpoint", environment.url("auth")));
     out.println(String.format("%-14s %s.well-known/jwks.json", "JWKS", environment.url("auth")));
     if (environment.local()) {
+      out.println("Engine: " + LOCAL_JOB_NOTE + ".");
       out.println(
           "Local mode: trust the certificates with off-deploy ca (see the operator guide).");
     }
     out.flush();
     return 0;
+  }
+
+  /**
+   * Local mode: starts the proxy and copies its internal root certificate into the volume caddy-ca
+   * before the services start, because the OFE refuses to start without it.
+   */
+  private @Nullable Finding exportCa() {
+    err.println("Starting the proxy and exporting its internal root certificate…");
+    err.flush();
+    ProcessRunner.Result proxy = run(LONG, "up", "--detach", "proxy");
+    if (proxy.exitCode() != 0) {
+      err.println(lastLines(proxy.err() + "\n" + proxy.out(), LOG_LINES));
+      return notReady(
+          "STACK_NOT_STARTED",
+          "the proxy did not start (the lines above). Fix the cause and run off-deploy up again");
+    }
+    ProcessRunner.Result exported = run(Duration.ofMinutes(3), "run", "--rm", "-T", "ca-export");
+    if (exported.exitCode() != 0) {
+      return notReady(
+          "CA_NOT_EXPORTED",
+          "the proxy's internal root certificate could not be copied for the OFE and the token"
+              + " server ("
+              + firstLine(exported.err())
+              + "), so they were not started. See off-deploy logs proxy and run off-deploy up"
+              + " again");
+    }
+    return null;
+  }
+
+  /**
+   * One revision of the services ofe and runner from Compose's hashes of both, put on both as a
+   * label, so that a change of either recreates both (AC-7).
+   */
+  private @Nullable Finding ofeRevision() {
+    ProcessRunner.Result hashes = run(SHORT, "config", "--hash", "ofe,runner");
+    if (hashes.exitCode() != 0 || hashes.out().isBlank()) {
+      return Finding.error(
+          "CONFIG_INVALID",
+          "the configuration of ofe and runner cannot be generated ("
+              + firstLine(hashes.err())
+              + "). Run off-deploy check and fix what it reports");
+    }
+    environment = environment.with(StackEnvironment.OFE_REVISION, revision(hashes.out()));
+    return null;
+  }
+
+  /** The SHA-256 of Compose's hash lines, sorted, as 16 hex digits. */
+  static String revision(String hashLines) {
+    List<String> lines = new ArrayList<>();
+    for (String line : hashLines.strip().split("\n", -1)) {
+      if (!line.isBlank()) {
+        lines.add(line.strip());
+      }
+    }
+    java.util.Collections.sort(lines);
+    try {
+      byte[] digest =
+          java.security.MessageDigest.getInstance("SHA-256")
+              .digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
+      return java.util.HexFormat.of().formatHex(digest, 0, 8);
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is not available", e);
+    }
   }
 
   private static String describe(Duration timeout) {
@@ -419,7 +524,7 @@ public final class Stack {
   private List<String> notReady() {
     List<String> waiting = new ArrayList<>();
     Map<String, ServiceState> states = states();
-    for (String service : List.of("proxy", "postgres")) {
+    for (String service : CONTAINERS) {
       ServiceState state = states.get(service);
       if (state == null || !state.healthy()) {
         waiting.add(service);

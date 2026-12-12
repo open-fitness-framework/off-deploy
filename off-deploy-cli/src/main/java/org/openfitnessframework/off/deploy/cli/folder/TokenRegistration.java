@@ -49,6 +49,8 @@ public final class TokenRegistration implements FolderRegistration {
   public List<Secret> secrets() {
     return List.of(
         Secret.forServices(
-            CLIENT_SECRETS, "the SHA-256 hashes of the client secrets", ClientSecrets::newFile));
+            CLIENT_SECRETS,
+            "the SHA-256 hashes of the client secrets",
+            context -> ClientSecrets.newFile(context.random())));
   }
 }

@@ -112,7 +112,7 @@ public final class CoreRegistration implements FolderRegistration {
         Secret.forServices(
             TOKEN_KEYS,
             "the token server's signing keys",
-            random -> SigningKeys.newKeyFile(random, java.time.Instant.now())),
+            context -> SigningKeys.newKeyFile(context.random(), context.now())),
         Secret.forServices(
             HEALTH_TOKEN, "the token for the token server's /health", CoreRegistration::token));
   }
@@ -124,6 +124,10 @@ public final class CoreRegistration implements FolderRegistration {
       HostNames.derive(values, findings);
       return List.copyOf(findings);
     });
+  }
+
+  static byte[] token(Secret.Context context) {
+    return token(context.random());
   }
 
   static byte[] token(SecureRandom random) {

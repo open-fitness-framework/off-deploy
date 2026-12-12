@@ -29,6 +29,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.deploy.cli.folder.FakeDocker;
 import org.openfitnessframework.off.deploy.cli.folder.FakeOwners;
 import org.openfitnessframework.off.deploy.cli.folder.FileOwners;
+import org.openfitnessframework.off.deploy.cli.folder.IssuerRecord;
+import org.openfitnessframework.off.deploy.cli.folder.OfeSigningKey;
 import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
 import org.openfitnessframework.off.deploy.cli.folder.Registry;
 import org.openfitnessframework.off.deploy.cli.folder.TestTools;
@@ -46,6 +48,8 @@ class StackCommandsTest {
       """
       {"Service":"proxy","State":"running","Health":""}
       {"Service":"postgres","State":"running","Health":"healthy"}
+      {"Service":"runner","State":"running","Health":"healthy"}
+      {"Service":"token-refresh","State":"running","Health":"healthy"}
       """;
 
   @TempDir Path temp;
@@ -75,8 +79,17 @@ class StackCommandsTest {
         List<String> command, Map<String, String> environment, Duration timeout) {
       calls.add(command);
       environments.add(environment);
-      return responder.apply(String.join(" ", command));
+      String line = String.join(" ", command);
+      ProcessRunner.Result result = responder.apply(line);
+      if (line.endsWith(" config --hash ofe,runner")
+          && result.exitCode() == 0
+          && result.out().isBlank()) {
+        return new ProcessRunner.Result(0, "ofe " + ofeHash + "\nrunner 5678\n", "");
+      }
+      return result;
     }
+
+    String ofeHash = "1234";
 
     @Override
     public int attach(List<String> command, Map<String, String> environment) {
@@ -178,7 +191,7 @@ class StackCommandsTest {
   }
 
   private void allReady() {
-    for (String service : List.of("ofc", "ova", "token-server")) {
+    for (String service : List.of("ofe", "ofc", "ova", "token-server")) {
       answers.put(
           "http://" + service + ":8080/readyz", new ServiceProbe.Response(200, "{\"ready\":1}"));
     }
@@ -206,10 +219,15 @@ class StackCommandsTest {
     int blobs = commands.index("run --rm -T ofc-blobs-init");
     int ofc = commands.index("run --rm -T ofc-migrate");
     int ova = commands.index("run --rm -T ova-migrate");
-    int up = commands.index("up --detach --remove-orphans");
+    int ofe = commands.index("run --rm -T ofe-init");
+    int proxy = commands.index("up --detach proxy");
     int ca = commands.index("run --rm -T ca-export");
+    int hash = commands.index("config --hash ofe,runner");
+    int up = commands.index("up --detach --remove-orphans");
     int join = commands.index("docker network connect stack_default cli-container");
-    assertThat(List.of(probe, pull, blobs, ofc, ova, up, ca, join)).isSorted().doesNotContain(-1);
+    assertThat(List.of(probe, pull, blobs, ofe, ofc, ova, proxy, ca, hash, up, join))
+        .isSorted()
+        .doesNotContain(-1);
     assertThat(commands.index("--publish 18443:18443")).isPositive();
 
     List<String> pullCommand = commands.calls.get(pull);
@@ -244,6 +262,77 @@ class StackCommandsTest {
             "Token endpoint https://auth.localhost:18443/token",
             "JWKS           https://auth.localhost:18443/.well-known/jwks.json",
             "off-deploy ca");
+  }
+
+  // AC-1 (Engine line and note), AC-7 (revision of ofe and runner), AC-9 (issuer recorded before
+  // the start), a key for an issuer the settings no longer give is replaced before the first start
+
+  @Test
+  void upRecordsTheIssuerBeforeTheOfeStartsAndLabelsOfeAndRunnerWithOneRevision() throws Exception {
+    Path folder = setup();
+    Path key = folder.resolve("secrets/ofe-signing-key");
+    assertThat(OfeSigningKey.kid(key)).startsWith("https://ofe.localhost/#key-");
+    set(folder, "HTTP_PORT", "18080");
+    set(folder, "HTTPS_PORT", "18443");
+    allReady();
+    commands.responder = line -> line.endsWith("ps --all --format json") ? ok(HEALTHY) : OK;
+
+    assertThat(run("up")).as(err.toString()).isZero();
+
+    String kid = OfeSigningKey.kid(key);
+    assertThat(kid).startsWith("https://ofe.localhost:18443/#key-");
+    IssuerRecord record = java.util.Objects.requireNonNull(IssuerRecord.read(folder));
+    assertThat(record.issuer()).isEqualTo("https://ofe.localhost:18443/");
+    assertThat(record.kid()).isEqualTo(kid);
+    assertThat(owners.owner(key)).isEqualTo(new FileOwners.Owner(10001, 10001));
+    assertThat(err.toString())
+        .contains("WARNING ISSUER_KEY_UNUSED", "Wrote a new secrets/ofe-signing-key")
+        .contains("Recorded the OFE's issuer https://ofe.localhost:18443/ and its key " + kid)
+        .doesNotContain("\"d\"");
+    assertThat(out.toString())
+        .contains(
+            "Engine         https://ofe.localhost:18443/",
+            "Engine: job API not available in local mode yet: the OFE cannot verify the token"
+                + " server's keys.");
+    String first =
+        commands
+            .environments
+            .get(commands.index("up --detach --remove-orphans"))
+            .get("OFF_DEPLOY_OFE_REVISION");
+    assertThat(first).matches("[0-9a-f]{16}");
+
+    // a second up keeps record and key; a changed configuration of ofe or runner changes the label
+    byte[] recorded = Files.readAllBytes(folder.resolve(IssuerRecord.FILE));
+    commands.calls.clear();
+    commands.environments.clear();
+    commands.ofeHash = "abcd";
+    assertThat(run("up")).as(err.toString()).isZero();
+    assertThat(Files.readAllBytes(folder.resolve(IssuerRecord.FILE))).isEqualTo(recorded);
+    assertThat(OfeSigningKey.kid(key)).isEqualTo(kid);
+    assertThat(err.toString()).doesNotContain("Recorded", "ISSUER_KEY_UNUSED");
+    String second =
+        commands
+            .environments
+            .get(commands.index("up --detach --remove-orphans"))
+            .get("OFF_DEPLOY_OFE_REVISION");
+    assertThat(second).matches("[0-9a-f]{16}").isNotEqualTo(first);
+
+    // an issuer that changed after the first start stops up before anything runs
+    set(folder, "HTTPS_PORT", "443");
+    set(folder, "HTTP_PORT", "80");
+    commands.calls.clear();
+    assertThat(run("up")).isEqualTo(2);
+    assertThat(err.toString()).contains("ERROR ISSUER_CHANGED");
+    assertThat(commands.calls).isEmpty();
+
+    // without the revision the stack is not started
+    set(folder, "HTTPS_PORT", "18443");
+    set(folder, "HTTP_PORT", "18080");
+    commands.responder =
+        line -> line.endsWith("config --hash ofe,runner") ? fail("services.ofe: invalid") : OK;
+    assertThat(run("up")).isEqualTo(2);
+    assertThat(err.toString()).contains("CONFIG_INVALID", "services.ofe: invalid");
+    assertThat(commands.index("up --detach --remove-orphans")).isEqualTo(-1);
   }
 
   // compose.override.yml, AC-16 (s3 file), AC-26 (metrics file), AC-4 (domain), AC-3 (domain)
@@ -368,22 +457,27 @@ class StackCommandsTest {
     setup();
     allReady();
     answers.put("http://ova:8080/readyz", new ServiceProbe.Response(503, "{}"));
+    commands.responder = line -> line.contains("ca-export") ? fail("no root certificate") : OK;
+
+    assertThat(run("up", "--timeout", "30s")).isEqualTo(1);
+    assertThat(err.toString()).contains("CA_NOT_EXPORTED", "no root certificate");
+    assertThat(commands.index("up --detach --remove-orphans")).isEqualTo(-1);
+
     commands.responder =
-        line -> {
-          if (line.contains("ca-export")) {
-            return fail("no root certificate");
-          }
-          return line.endsWith("ps --all --format json")
-              ? ok(
-                  "{\"Service\":\"proxy\",\"State\":\"running\"}\n"
-                      + "{\"Service\":\"postgres\",\"State\":\"running\",\"Health\":\"starting\"}")
-              : OK;
-        };
+        line ->
+            line.endsWith("ps --all --format json")
+                ? ok(
+                    """
+                    {"Service":"proxy","State":"running"}
+                    {"Service":"postgres","State":"running","Health":"starting"}
+                    {"Service":"runner","State":"running","Health":"healthy"}
+                    {"Service":"token-refresh","State":"running","Health":"healthy"}
+                    """)
+                : OK;
 
     assertThat(run("up", "--timeout", "30s")).isEqualTo(1);
 
-    assertThat(err.toString())
-        .contains("CA_NOT_EXPORTED", "NOT_READY: postgres, ova are not ready after 30 s");
+    assertThat(err.toString()).contains("NOT_READY: postgres, ova are not ready after 30 s");
     assertThat(clock.now).isAfterOrEqualTo(Instant.parse("2026-12-12T10:00:30Z"));
 
     answers.remove("http://ova:8080/readyz");
@@ -424,6 +518,14 @@ class StackCommandsTest {
   void statusShowsEveryComponentAndSetsTheExitCode() throws Exception {
     Path folder = setup();
     String ofcToken = Files.readString(folder.resolve("secrets/ofc-health-token")).strip();
+    String ofeToken = Files.readString(folder.resolve("secrets/ofe-health-token")).strip();
+    answers.put(
+        "http://ofe:8080/health",
+        new ServiceProbe.Response(
+            200,
+            "{\"status\":\"degraded\",\"version\":\"0.3.0\",\"checks\":{\"runner\":{\"status\":"
+                + "\"up\",\"critical\":true},\"ofc\":{\"status\":\"down\",\"critical\":false,"
+                + "\"error\":\"artifacts: 401\"}}}"));
     answers.put(
         "http://ofc:8080/health",
         new ServiceProbe.Response(
@@ -446,14 +548,17 @@ class StackCommandsTest {
         .contains("SERVICE", "ofc           database         up          yes      3 ms")
         .contains("ova           ofc              down        yes      timeout")
         .contains("version 0.1.1", "degraded")
-        .doesNotContain(ofcToken);
-    assertThat(bearers).contains(ofcToken);
+        .contains("ofe           runner           up          yes")
+        .contains("ofe           ofc              down        no       artifacts: 401")
+        .doesNotContain(ofcToken)
+        .doesNotContain(ofeToken);
+    assertThat(bearers).contains(ofcToken, ofeToken);
 
     assertThat(run("status", "--json")).isEqualTo(1);
     JsonNode json = JsonMapper.builder().build().readTree(out.toString());
     assertThat(json.path("exitCode").asInt()).isEqualTo(1);
     assertThat(
-            json.path("services").get(0).path("checks").path("database").path("status").asString())
+            json.path("services").get(1).path("checks").path("database").path("status").asString())
         .isEqualTo("up");
 
     answers.put("http://ova:8080/health", new ServiceProbe.Response(200, "{\"status\":\"up\"}"));

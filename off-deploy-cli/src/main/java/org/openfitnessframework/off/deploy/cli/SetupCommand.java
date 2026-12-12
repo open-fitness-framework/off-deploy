@@ -42,7 +42,7 @@ final class SetupCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     Report report =
-        new DeploymentFolder(context.tools(), context.random())
+        new DeploymentFolder(context.tools(), context.random(), context.clock())
             .setup(
                 new DeploymentFolder.Options(
                     folder.folder(context.environment()),

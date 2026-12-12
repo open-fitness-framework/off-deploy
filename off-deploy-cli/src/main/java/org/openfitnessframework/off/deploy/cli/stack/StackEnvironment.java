@@ -14,6 +14,7 @@ import org.openfitnessframework.off.deploy.cli.folder.CoreRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
 import org.openfitnessframework.off.deploy.cli.folder.HostNames;
+import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.Registry;
 import org.openfitnessframework.off.deploy.cli.folder.Setting;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
@@ -40,6 +41,12 @@ public record StackEnvironment(
 
   /** The base file of the bundle. */
   public static final String BASE = "compose.yml";
+
+  /** The bundle file for local mode. */
+  public static final String LOCAL = "compose.local.yml";
+
+  /** The variable with the revision of the services {@code ofe} and {@code runner}. */
+  public static final String OFE_REVISION = "OFF_DEPLOY_OFE_REVISION";
 
   /** The bundle file for {@code OFC_BLOB_STORE=s3}. */
   public static final String S3 = "compose.s3.yml";
@@ -95,7 +102,7 @@ public record StackEnvironment(
     }
     Map<String, String> variables = new LinkedHashMap<>(values);
     String auth = StackRegistration.publicUrl(hosts, "auth", values);
-    for (String service : List.of("ofc", "ova", "auth")) {
+    for (String service : List.of("ofe", "ofc", "ova", "auth")) {
       String key = service.toUpperCase(java.util.Locale.ROOT);
       variables.put("OFF_DEPLOY_HOST_" + key, hosts.hosts().get(service));
       variables.put("OFF_DEPLOY_URL_" + key, StackRegistration.publicUrl(hosts, service, values));
@@ -119,9 +126,16 @@ public record StackEnvironment(
         "OFF_DEPLOY_S3_SECRET_REVISION",
         revision(opened.folder().resolve("secrets").resolve(StackRegistration.S3_SECRET_KEY)));
     variables.putIfAbsent(TokenRegistration.STACK_ORG, "");
+    long ofeMemory =
+        StackRegistration.memoryBytes(values.getOrDefault(OfeRegistration.OFE_MEMORY, ""));
+    variables.put("OFF_DEPLOY_OFE_HEAP", Math.max(64, ofeMemory / 2 / (1024 * 1024)) + "m");
+    variables.put(OFE_REVISION, "");
 
     List<String> files = new ArrayList<>();
     files.add(BASE);
+    if (local) {
+      files.add(LOCAL);
+    }
     if (StackRegistration.S3.equals(values.get(StackRegistration.OFC_BLOB_STORE))) {
       files.add(S3);
     }
@@ -129,6 +143,19 @@ public record StackEnvironment(
       files.add(METRICS);
     }
     return new StackEnvironment(project, opened.folder(), values, hosts, variables, files);
+  }
+
+  /**
+   * The same environment with one more variable.
+   *
+   * @param name the variable
+   * @param value its value
+   * @return the environment
+   */
+  public StackEnvironment with(String name, String value) {
+    Map<String, String> more = new LinkedHashMap<>(variables);
+    more.put(name, value);
+    return new StackEnvironment(project, folder, values, hosts, more, files);
   }
 
   /**
@@ -181,7 +208,7 @@ public record StackEnvironment(
   /**
    * The public base URL of a service.
    *
-   * @param service {@code ofc}, {@code ova} or {@code auth}
+   * @param service {@code ofe}, {@code ofc}, {@code ova} or {@code auth}
    * @return the URL, ending in {@code /}
    */
   public String url(String service) {

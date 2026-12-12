@@ -89,7 +89,11 @@ class StackRegistrationTest {
               "ofc-db-password",
               "ova-db-password",
               "ofc-health-token",
-              "ova-health-token");
+              "ova-health-token",
+              "ofe-signing-key",
+              "ofe-health-token",
+              "ofe-client-secret",
+              ".lock");
     }
     List<String> values = new ArrayList<>();
     for (String name :
@@ -297,6 +301,8 @@ class StackRegistrationTest {
   void publicUrlsCarryTheHttpsPortAndAChangedUrlIsWarnedAbout() throws Exception {
     Path dir = setup(null);
     set(dir, "HTTPS_PORT", "8443", "HTTP_PORT", "8080");
+    assertThat(codes(check(dir))).containsExactly("ISSUER_KEY_UNUSED");
+    setup(null);
 
     Map<String, String> values = new HashMap<>(Map.of("MODE", "local", "HTTPS_PORT", "8443"));
     HostNames hosts = java.util.Objects.requireNonNull(StackRegistration.hosts(values));
