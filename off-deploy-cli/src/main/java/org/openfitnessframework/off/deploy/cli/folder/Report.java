@@ -16,6 +16,7 @@ public final class Report {
   private final boolean strict;
   private final List<String> created = new ArrayList<>();
   private final List<String> added = new ArrayList<>();
+  private final List<String> replaced = new ArrayList<>();
   private final List<String> notes = new ArrayList<>();
   private final List<Finding> findings = new ArrayList<>();
   private final Map<String, Object> summary = new LinkedHashMap<>();
@@ -35,6 +36,10 @@ public final class Report {
 
   void added(String what) {
     added.add(what);
+  }
+
+  void replaced(String line) {
+    replaced.add(line);
   }
 
   void note(String note) {
@@ -61,6 +66,15 @@ public final class Report {
    */
   public List<String> added() {
     return List.copyOf(added);
+  }
+
+  /**
+   * What was replaced, one line each (only the OFE's signing key of another issuer).
+   *
+   * @return one line per replacement
+   */
+  public List<String> replaced() {
+    return List.copyOf(replaced);
   }
 
   /**
@@ -121,10 +135,17 @@ public final class Report {
     for (String addition : added) {
       out.println("added " + addition);
     }
+    for (String line : replaced) {
+      out.println(line);
+    }
     for (String note : notes) {
       out.println(note);
     }
-    if (command.equals("setup") && !failed() && created.isEmpty() && added.isEmpty()) {
+    if (command.equals("setup")
+        && !failed()
+        && created.isEmpty()
+        && added.isEmpty()
+        && replaced.isEmpty()) {
       out.println("Nothing was added: the folder already has every setting and secret.");
     }
     if (!summary.isEmpty()) {
@@ -165,6 +186,7 @@ public final class Report {
     document.putAll(summary);
     document.put("created", created);
     document.put("added", added);
+    document.put("replaced", replaced);
     document.put("notes", notes);
     List<Map<String, Object>> warnings = new ArrayList<>();
     List<Map<String, Object>> errors = new ArrayList<>();
