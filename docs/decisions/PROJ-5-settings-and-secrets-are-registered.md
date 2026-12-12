@@ -1,6 +1,6 @@
 # PROJ-5: Settings and secrets of the deployment folder are registered per feature
 
-**Status:** in force
+**Status:** replaced by PROJ-6-settings-and-secrets-are-registered.md
 **Date:** 2026-12-11
 **Source:** [features/PROJ-5-deployment-folder/design.md](../../features/PROJ-5-deployment-folder/design.md), Decision Log
 
