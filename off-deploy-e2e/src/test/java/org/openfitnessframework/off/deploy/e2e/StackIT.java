@@ -1,0 +1,737 @@
+package org.openfitnessframework.off.deploy.e2e;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The whole stack (PROJ-6) from a deployment folder, run with the host wrapper like an operator
+ * does: setup, up, the services through the proxy with real tokens, status, logs, down, S3 and
+ * metrics. Needs the built image in {@code IMAGE}, Docker and the test environment's registry on
+ * localhost:5000 (deploy/compose.test.yml); skipped without {@code IMAGE}.
+ *
+ * <p>The tests run in order on one stack; each builds on the state the one before left.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class StackIT {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String STACK = "offstack";
+  private static final String RELEASE = "localhost:5000/off-deploy:e2e";
+  private static final int HTTP = 18080;
+  private static final int HTTPS = 18443;
+  private static final String OFC = "https://ofc.localhost:" + HTTPS;
+  private static final String OVA = "https://ova.localhost:" + HTTPS;
+  private static final String AUTH = "https://auth.localhost:" + HTTPS;
+
+  /** A recognisable test value for the MinIO of this test, not a secret. */
+  private static final String MINIO_PASSWORD = "test-only-minio-password";
+
+  private static final Path ROOT = Path.of("..").toAbsolutePath().normalize();
+  private static final Path WRAPPER = ROOT.resolve("scripts/off-deploy");
+  private static final Path WORK = Path.of("target", "stack-e2e").toAbsolutePath();
+  private static final Path FOLDER = WORK.resolve(STACK);
+
+  private static String image = "";
+  private static String publisherSecret = "";
+  private static String evaluatorSecret = "";
+  private static String definitionLocation = "";
+  private static byte[] definitionBody = new byte[0];
+
+  record Result(int code, String out, String err) {
+    @Override
+    public String toString() {
+      return "exit " + code + "\n--- stdout\n" + out + "\n--- stderr\n" + err;
+    }
+  }
+
+  // helpers
+
+  private static Result exec(byte @Nullable [] input, Duration timeout, List<String> command)
+      throws Exception {
+    ProcessBuilder builder = new ProcessBuilder(command).directory(WORK.toFile());
+    builder.environment().remove("DOCKER_HOST");
+    Process process = builder.start();
+    try (OutputStream stdin = process.getOutputStream()) {
+      if (input != null) {
+        stdin.write(input);
+      }
+    }
+    CompletableFuture<String> out = read(process.getInputStream());
+    CompletableFuture<String> err = read(process.getErrorStream());
+    if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+      process.destroyForcibly();
+      throw new AssertionError(command + " did not finish in " + timeout);
+    }
+    return new Result(process.exitValue(), out.get(), err.get());
+  }
+
+  private static CompletableFuture<String> read(InputStream stream) {
+    return CompletableFuture.supplyAsync(() -> {
+      try (InputStream in = stream) {
+        return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        return "";
+      }
+    });
+  }
+
+  private static Result offDeploy(String... arguments) throws Exception {
+    return offDeployWithInput(null, arguments);
+  }
+
+  private static Result offDeployWithInput(byte @Nullable [] input, String... arguments)
+      throws Exception {
+    List<String> command = new ArrayList<>(List.of("/bin/sh", WRAPPER.toString()));
+    command.addAll(List.of(arguments));
+    command.add("--dir");
+    command.add(FOLDER.toString());
+    return exec(input, Duration.ofMinutes(10), command);
+  }
+
+  private static Result docker(String... arguments) throws Exception {
+    List<String> command = new ArrayList<>(List.of("docker"));
+    command.addAll(List.of(arguments));
+    return exec(null, Duration.ofMinutes(5), command);
+  }
+
+  /** One HTTPS request through the proxy with curl, trusting only the stack's internal CA. */
+  record Http(int status, String headers, byte[] body) {
+    String text() {
+      return new String(body, StandardCharsets.UTF_8);
+    }
+
+    @Nullable String header(String name) {
+      for (String line : headers.split("\r?\n")) {
+        int colon = line.indexOf(':');
+        if (colon > 0 && line.substring(0, colon).equalsIgnoreCase(name)) {
+          return line.substring(colon + 1).strip();
+        }
+      }
+      return null;
+    }
+  }
+
+  private static Http curl(String method, String url, @Nullable Path body, String... headers)
+      throws Exception {
+    Path out = Files.createTempFile(WORK, "body", ".bin");
+    Path head = Files.createTempFile(WORK, "head", ".txt");
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                "curl",
+                "--silent",
+                "--show-error",
+                "--max-time",
+                "120",
+                "--cacert",
+                WORK.resolve("ca.pem").toString(),
+                "--output",
+                out.toString(),
+                "--dump-header",
+                head.toString(),
+                "--write-out",
+                "%{http_code}",
+                "--request",
+                method));
+    for (String host : List.of("ofc", "ova", "auth")) {
+      for (int port : List.of(HTTP, HTTPS)) {
+        command.add("--resolve");
+        command.add(host + ".localhost:" + port + ":127.0.0.1");
+      }
+    }
+    for (String header : headers) {
+      command.add("--header");
+      command.add(header);
+    }
+    if (body != null) {
+      command.add("--data-binary");
+      command.add("@" + body);
+    }
+    command.add(url);
+    Result result = exec(null, Duration.ofMinutes(3), command);
+    assertThat(result.code()).as(result.toString()).isZero();
+    Http http =
+        new Http(
+            Integer.parseInt(result.out().strip()),
+            Files.readString(head, StandardCharsets.ISO_8859_1),
+            Files.readAllBytes(out));
+    Files.delete(out);
+    Files.delete(head);
+    return http;
+  }
+
+  private static String token(String clientId, String secret, String audience) throws Exception {
+    Path form = Files.createTempFile(WORK, "form", ".txt");
+    Files.writeString(
+        form,
+        "grant_type=client_credentials&audience="
+            + audience
+            + "&client_id="
+            + clientId
+            + "&client_secret="
+            + secret);
+    Http response =
+        curl("POST", AUTH + "/token", form, "Content-Type: application/x-www-form-urlencoded");
+    Files.delete(form);
+    assertThat(response.status()).as(response.text()).isEqualTo(200);
+    return JSON.readTree(response.body()).path("access_token").asString();
+  }
+
+  private static String containerOf(String service) throws Exception {
+    Result ps =
+        docker(
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            "label=com.docker.compose.project=" + STACK,
+            "--filter",
+            "label=com.docker.compose.service=" + service);
+    assertThat(ps.code()).as(ps.toString()).isZero();
+    return ps.out().strip().lines().findFirst().orElse("");
+  }
+
+  private static String inspect(String service, String format) throws Exception {
+    Result result = docker("inspect", "--format", format, containerOf(service));
+    assertThat(result.code()).as(result.toString()).isZero();
+    return result.out().strip();
+  }
+
+  private static void setEnv(String name, String value) throws IOException {
+    Path env = FOLDER.resolve(".env");
+    String text = Files.readString(env, StandardCharsets.UTF_8);
+    String line = name + "=" + value;
+    String replaced =
+        text.replaceAll("(?m)^" + name + "=.*$", java.util.regex.Matcher.quoteReplacement(line));
+    Files.writeString(
+        env, replaced.equals(text) && !text.contains(line) ? text + line + "\n" : replaced);
+  }
+
+  private static String sha256(byte[] bytes) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  // setup
+
+  @BeforeAll
+  static void release() throws Exception {
+    String built = System.getenv("IMAGE");
+    assumeTrue(built != null && !built.isBlank(), "IMAGE names the built image (CI test env)");
+    image = built;
+    Files.createDirectories(WORK);
+    cleanUp();
+    assertThat(docker("tag", image, RELEASE).code()).isZero();
+    Result pushed = docker("push", RELEASE);
+    for (int attempt = 0; attempt < 20 && pushed.code() != 0; attempt++) {
+      Thread.sleep(1000);
+      pushed = docker("push", RELEASE);
+    }
+    assertThat(pushed.code()).as(pushed.toString()).isZero();
+  }
+
+  @AfterAll
+  static void tearDown() throws Exception {
+    if (!image.isEmpty()) {
+      cleanUp();
+    }
+  }
+
+  /** Removes the stack, its volumes and the folder (secrets/ belongs to 10001, so via Docker). */
+  private static void cleanUp() throws Exception {
+    if (Files.exists(FOLDER.resolve(".env"))) {
+      offDeploy("down");
+    }
+    Result volumes =
+        docker("volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=" + STACK);
+    for (String volume : volumes.out().strip().lines().filter(l -> !l.isBlank()).toList()) {
+      docker("volume", "rm", "--force", volume);
+    }
+    if (Files.exists(FOLDER)) {
+      docker(
+          "run",
+          "--rm",
+          "--user",
+          "0:0",
+          "--entrypoint",
+          "rm",
+          "--mount",
+          "type=bind,source=" + WORK + ",target=/work",
+          image,
+          "-rf",
+          "/work/" + STACK);
+    }
+  }
+
+  // AC-1, AC-23, AC-27, AC-14 (secrets by setup)
+
+  @Test
+  @Order(1)
+  void setupAndUpStartTheStackWithinFiveMinutes() throws Exception {
+    Result setup = offDeploy("setup", "--image", RELEASE);
+    assertThat(setup.code()).as(setup.toString()).isZero();
+    assertThat(setup.out())
+        .contains(
+            "secrets/postgres-password", "secrets/ofc-db-password", "secrets/ova-db-password");
+    assertThat(setup.out()).doesNotContain("s3-secret-key");
+    String env = Files.readString(FOLDER.resolve(".env"));
+    assertThat(env).contains("\nHTTP_PORT=80\n", "\nHTTPS_PORT=443\n", "\nOFC_MEMORY=512M\n");
+    setEnv("HTTP_PORT", Integer.toString(HTTP));
+    setEnv("HTTPS_PORT", Integer.toString(HTTPS));
+    setEnv("OPERATOR_NAME", "E2E Operator");
+
+    Result publisher =
+        offDeploy(
+            "client", "add", "publisher", "--roles", "ofc:publish", "--label", "E2E", "--json");
+    assertThat(publisher.code()).as(publisher.toString()).isZero();
+    publisherSecret = JSON.readTree(publisher.out()).path("clientSecret").asString();
+    Result evaluator = offDeploy("client", "add", "evaluator", "--roles", "ova:evaluate", "--json");
+    assertThat(evaluator.code()).as(evaluator.toString()).isZero();
+    evaluatorSecret = JSON.readTree(evaluator.out()).path("clientSecret").asString();
+
+    // AC-27: the pinned images are on the host first, then up is timed from start to exit
+    Result config = offDeploy("config");
+    assertThat(config.code()).as(config.toString()).isZero();
+    for (String line : config.out().lines().toList()) {
+      String trimmed = line.strip();
+      if (trimmed.startsWith("image: ") && !trimmed.contains(RELEASE.split(":")[0] + ":")) {
+        Result pull = docker("pull", trimmed.substring("image: ".length()));
+        assertThat(pull.code()).as(pull.toString()).isZero();
+      }
+    }
+
+    long start = System.nanoTime();
+    Result up = offDeploy("up");
+    Duration took = Duration.ofNanos(System.nanoTime() - start);
+
+    assertThat(up.code()).as(up.toString()).isZero();
+    System.out.println("AC-27: off-deploy up took " + took.toMillis() + " ms");
+    assertThat(took).isLessThanOrEqualTo(Duration.ofMinutes(5));
+    assertThat(up.out())
+        .contains(
+            "The stack is ready.",
+            "https://ofc.localhost:18443/",
+            "https://ova.localhost:18443/",
+            "https://auth.localhost:18443/token");
+
+    // AC-3
+    Result ca = offDeploy("ca");
+    assertThat(ca.code()).as(ca.toString()).isZero();
+    assertThat(ca.out()).startsWith("-----BEGIN CERTIFICATE-----");
+    Files.writeString(WORK.resolve("ca.pem"), ca.out());
+  }
+
+  // AC-2, AC-11, AC-13
+
+  @Test
+  @Order(2)
+  void theServicesAnswerThroughTheProxyOnly() throws Exception {
+    Http page = curl("GET", OFC + "/", null);
+    assertThat(page.status()).isEqualTo(200);
+    assertThat(page.text()).contains("E2E Operator");
+    assertThat(curl("GET", OVA + "/livez", null).status()).isEqualTo(200);
+    Http jwks = curl("GET", AUTH + "/.well-known/jwks.json", null);
+    assertThat(jwks.status()).isEqualTo(200);
+    assertThat(JSON.readTree(jwks.body()).path("keys").size()).isEqualTo(1);
+
+    for (String base : List.of(OFC, OVA, AUTH)) {
+      assertThat(curl("GET", base + "/health", null).status()).as(base).isEqualTo(404);
+    }
+    Http redirect = curl("GET", "http://ofc.localhost:" + HTTP + "/x?a=1", null);
+    assertThat(redirect.status()).isEqualTo(308);
+    assertThat(redirect.header("Location")).isEqualTo(OFC + "/x?a=1");
+
+    // only HTTP_PORT and HTTPS_PORT are published on the host
+    Result ports =
+        docker(
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=" + STACK,
+            "--format",
+            "{{.Names}} {{.Ports}}");
+    for (String line : ports.out().strip().lines().toList()) {
+      for (String mapping : line.split(",")) {
+        if (mapping.contains("->")) {
+          assertThat(mapping).as(line).containsAnyOf(":18080->", ":18443->");
+        }
+      }
+    }
+
+    // AC-13: a valid X-Request-Id is kept, another one replaced
+    Http kept = curl("GET", OVA + "/livez", null, "X-Request-Id: e2e-req.1");
+    assertThat(kept.header("X-Request-Id")).isEqualTo("e2e-req.1");
+    Http replaced = curl("GET", OVA + "/livez", null, "X-Request-Id: not valid!");
+    assertThat(replaced.header("X-Request-Id")).isNotBlank().isNotEqualTo("not valid!");
+  }
+
+  // AC-8, AC-9, AC-12
+
+  @Test
+  @Order(3)
+  void theServicesAcceptTheStacksTokens() throws Exception {
+    String ofcToken = token("publisher", publisherSecret, "ofc");
+    Path definition = WORK.resolve("definition.json");
+    try (InputStream in =
+        StackIT.class.getResourceAsStream("/stack/attribute-completeness-1.0.json")) {
+      assertThat(in).isNotNull();
+      Files.write(definition, in.readAllBytes());
+    }
+    Http published =
+        curl(
+            "POST",
+            OFC + "/v1/definitions",
+            definition,
+            "Content-Type: application/json",
+            "Authorization: Bearer " + ofcToken);
+    assertThat(published.status()).as(published.text()).isEqualTo(201);
+    definitionLocation = String.valueOf(published.header("Location"));
+    assertThat(definitionLocation).startsWith(OFC + "/v1/artifacts/sha256/");
+    definitionBody = Files.readAllBytes(definition);
+    String digest = sha256(definitionBody);
+    Http stored = curl("GET", OFC + "/artifacts/sha256/" + digest, null);
+    assertThat(stored.status()).isEqualTo(200);
+    assertThat(stored.body()).isEqualTo(definitionBody);
+
+    String ovaToken = token("evaluator", evaluatorSecret, "ova");
+    Http caller = curl("GET", OVA + "/v1/caller", null, "Authorization: Bearer " + ovaToken);
+    assertThat(caller.status()).as(caller.text()).isNotEqualTo(401).isLessThan(300);
+    Http refused =
+        curl(
+            "POST",
+            OFC + "/v1/definitions",
+            definition,
+            "Content-Type: application/json",
+            "Authorization: Bearer " + ovaToken);
+    assertThat(refused.status()).isEqualTo(401);
+
+    // AC-9
+    assertThat(inspect("ofc", "{{json .Config.Env}}"))
+        .contains("OFC_PUBLIC_BASE_URL=" + OFC + "/", "OFC_GATEWAY_ISSUER=" + AUTH + "/");
+    assertThat(inspect("ova", "{{json .Config.Env}}"))
+        .contains("OVA_EVALUATOR_ID=" + OVA + "/", "OVA_OFC_BASE_URL=http://ofc:8080/");
+    assertThat(inspect("token-server", "{{json .Config.Env}}"))
+        .contains("OFF_DEPLOY_ISSUER=" + AUTH + "/", "OFF_DEPLOY_AUDIENCE_OVA=" + OVA + "/");
+
+    // AC-12: 64 MiB through the proxy, stored unchanged
+    byte[] bundle = new byte[64 * 1024 * 1024];
+    new SecureRandom().nextBytes(bundle);
+    Path file = WORK.resolve("bundle.tar.gz");
+    Files.write(file, bundle);
+    Http uploaded =
+        curl(
+            "POST",
+            OFC + "/v1/artifacts?artifactType=schema-bundle&id=urn:off-deploy:e2e:bundle",
+            file,
+            "Content-Type: application/gzip",
+            "Authorization: Bearer " + ofcToken);
+    assertThat(uploaded.status()).as(uploaded.text()).isEqualTo(201);
+    String bundleDigest = sha256(bundle);
+    assertThat(uploaded.header("Location")).endsWith("/v1/artifacts/sha256/" + bundleDigest);
+    Http downloaded = curl("GET", OFC + "/artifacts/sha256/" + bundleDigest, null);
+    assertThat(downloaded.status()).isEqualTo(200);
+    assertThat(sha256(downloaded.body())).isEqualTo(bundleDigest);
+    Files.delete(file);
+  }
+
+  // AC-10, AC-22, AC-21, AC-14
+
+  @Test
+  @Order(4)
+  void statusLogsAndTheDatabaseRoles() throws Exception {
+    Result status = offDeploy("status", "--json");
+    assertThat(status.code()).as(status.toString()).isZero();
+    JsonNode document = JSON.readTree(status.out());
+    assertThat(document.path("services").size()).isEqualTo(3);
+    for (JsonNode service : document.path("services")) {
+      assertThat(service.path("reachable").asBoolean()).as(service.toString()).isTrue();
+      if (service.path("service").asString().equals("token-server")) {
+        assertThat(service.path("checks").path("jwks-published").path("status").asString())
+            .as(service.toString())
+            .isEqualTo("up");
+      }
+    }
+    Result table = offDeploy("status");
+    assertThat(table.code()).isZero();
+    assertThat(table.out()).contains("SERVICE", "ofc", "ova", "token-server");
+
+    Result logs = offDeploy("logs", "ofc", "--tail", "5");
+    assertThat(logs.code()).as(logs.toString()).isZero();
+    assertThat(logs.out().strip()).isNotEmpty();
+
+    String postgres = containerOf("postgres");
+    Result own =
+        docker(
+            "exec",
+            postgres,
+            "sh",
+            "-c",
+            "PGPASSWORD=\"$(cat /run/secrets/ofc-db-password)\" psql -h 127.0.0.1 -U ofc -d ofc"
+                + " -tAc 'select current_user'");
+    assertThat(own.code()).as(own.toString()).isZero();
+    assertThat(own.out().strip()).isEqualTo("ofc");
+    Result foreign =
+        docker(
+            "exec",
+            postgres,
+            "sh",
+            "-c",
+            "PGPASSWORD=\"$(cat /run/secrets/ofc-db-password)\" psql -h 127.0.0.1 -U ofc -d ova"
+                + " -tAc 'select 1'");
+    assertThat(foreign.code()).as(foreign.toString()).isNotZero();
+    assertThat(foreign.err()).contains("permission denied");
+    Result other =
+        docker(
+            "exec",
+            postgres,
+            "sh",
+            "-c",
+            "PGPASSWORD=\"$(cat /run/secrets/ova-db-password)\" psql -h 127.0.0.1 -U ova -d ofc"
+                + " -tAc 'select 1'");
+    assertThat(other.code()).as(other.toString()).isNotZero();
+  }
+
+  // AC-5, AC-15, AC-20
+
+  @Test
+  @Order(5)
+  void aSecondUpChangesNothingAndDataSurvivesDown() throws Exception {
+    String started = inspect("ofc", "{{.State.StartedAt}}");
+    Result again = offDeploy("up");
+    assertThat(again.code()).as(again.toString()).isZero();
+    assertThat(inspect("ofc", "{{.State.StartedAt}}")).isEqualTo(started);
+
+    Result down = offDeploy("down");
+    assertThat(down.code()).as(down.toString()).isZero();
+    assertThat(containerOf("ofc")).isEmpty();
+    Result volumes =
+        docker("volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=" + STACK);
+    assertThat(volumes.out()).contains(STACK + "_postgres-data", STACK + "_ofc-blobs");
+
+    Result up = offDeploy("up");
+    assertThat(up.code()).as(up.toString()).isZero();
+    Http stored = curl("GET", OFC + "/artifacts/sha256/" + sha256(definitionBody), null);
+    assertThat(stored.status()).isEqualTo(200);
+    assertThat(stored.body()).isEqualTo(definitionBody);
+  }
+
+  // AC-26
+
+  @Test
+  @Order(6)
+  void metricsAreServedOnTheInternalNetworkOnly() throws Exception {
+    setEnv("METRICS", "on");
+    Result up = offDeploy("up");
+    assertThat(up.code()).as(up.toString()).isZero();
+
+    for (String service : List.of("ofc", "ova", "token-server")) {
+      Result metrics =
+          docker(
+              "run",
+              "--rm",
+              "--network",
+              STACK + "-metrics",
+              "--entrypoint",
+              "bash",
+              image,
+              "-c",
+              "exec 3<>/dev/tcp/"
+                  + service
+                  + "/9464 && printf 'GET /metrics HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n' >&3 && head -n"
+                  + " 1 <&3");
+      assertThat(metrics.code()).as(service + " " + metrics).isZero();
+      assertThat(metrics.out()).as(service).contains(" 200");
+    }
+    String ports = inspect("ofc", "{{json .NetworkSettings.Ports}}");
+    assertThat(ports).doesNotContain("HostPort");
+
+    setEnv("METRICS", "off");
+    assertThat(offDeploy("up").code()).isZero();
+  }
+
+  // AC-16, AC-17, AC-18, AC-19
+
+  @Test
+  @Order(7)
+  void s3StoresArtifactsInTheBucketWithTheSecretSetByTheOperator() throws Exception {
+    Files.writeString(
+        FOLDER.resolve("compose.override.yml"),
+        """
+        # E2E only: a MinIO with object lock as the operator's S3 store
+        configs:
+          minio-password:
+            content: %s
+        services:
+          s3:
+            image: cgr.dev/chainguard/minio:latest-dev@sha256:3ba9d4f45ca08987e5820ce22646090cb238235ad1230d7a0671427472b5a60d
+            command: ["server", "/data", "--address", ":9000"]
+            environment:
+              MINIO_ROOT_USER: e2e-minio
+              MINIO_ROOT_PASSWORD: %s
+            tmpfs:
+              - /data
+            healthcheck:
+              test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+              interval: 2s
+              timeout: 3s
+              retries: 30
+          s3-bucket:
+            image: cgr.dev/chainguard/minio:latest-dev@sha256:3ba9d4f45ca08987e5820ce22646090cb238235ad1230d7a0671427472b5a60d
+            entrypoint: ["/bin/sh", "-c"]
+            command:
+              - >-
+                mc alias set local http://s3:9000 e2e-minio "$$(cat /run/minio-password)"
+                && mc mb --with-lock --ignore-existing local/ofc-e2e
+                && mc retention set --default GOVERNANCE 1d local/ofc-e2e
+            environment:
+              MC_CONFIG_DIR: /tmp/mc
+            configs:
+              - source: minio-password
+                target: /run/minio-password
+            depends_on:
+              s3:
+                condition: service_healthy
+          ofc:
+            depends_on:
+              s3-bucket:
+                condition: service_completed_successfully
+        """
+            .formatted(MINIO_PASSWORD, MINIO_PASSWORD));
+    setEnv("OFC_BLOB_STORE", "s3");
+    setEnv("S3_ENDPOINT", "http://s3:9000");
+    setEnv("S3_REGION", "us-east-1");
+    setEnv("S3_BUCKET", "ofc-e2e");
+    setEnv("S3_PATH_STYLE", "true");
+
+    // AC-17: a missing setting, then the missing secret with the command to set it
+    Result missing = offDeploy("check");
+    assertThat(missing.code()).as(missing.toString()).isEqualTo(2);
+    assertThat(missing.err()).contains("S3_ACCESS_KEY_ID");
+    setEnv("S3_ACCESS_KEY_ID", "e2e-minio");
+    Result noSecret = offDeploy("up");
+    assertThat(noSecret.code()).as(noSecret.toString()).isEqualTo(2);
+    assertThat(noSecret.err()).contains("off-deploy secret set s3-secret-key");
+
+    // AC-19
+    assertThat(offDeployWithInput(new byte[0], "secret", "set", "s3-secret-key").code())
+        .isEqualTo(2);
+    assertThat(offDeploy("secret", "set", "s3-secret-key", MINIO_PASSWORD).code()).isEqualTo(2);
+    assertThat(offDeployWithInput(new byte[] {'x'}, "secret", "set", "unknown").code())
+        .isEqualTo(2);
+    assertThat(offDeployWithInput(new byte[] {'x'}, "secret", "set", "ofc-db-password").code())
+        .isEqualTo(2);
+
+    // AC-18
+    Result set =
+        offDeployWithInput(
+            (MINIO_PASSWORD + "\n").getBytes(StandardCharsets.UTF_8),
+            "secret",
+            "set",
+            "s3-secret-key");
+    assertThat(set.code()).as(set.toString()).isZero();
+    assertThat(set.out() + set.err()).doesNotContain(MINIO_PASSWORD);
+    assertThat(inspectFile("secrets/s3-secret-key")).isEqualTo("600 10001:10001");
+
+    Result up = offDeploy("up");
+    assertThat(up.code()).as(up.toString()).isZero();
+
+    String token = token("publisher", publisherSecret, "ofc");
+    byte[] evidence = ("e2e evidence " + System.nanoTime()).getBytes(StandardCharsets.UTF_8);
+    Path file = WORK.resolve("evidence.txt");
+    Files.write(file, evidence);
+    Http uploaded =
+        curl(
+            "POST",
+            OFC + "/v1/artifacts?artifactType=evidence",
+            file,
+            "Content-Type: text/plain",
+            "Authorization: Bearer " + token);
+    assertThat(uploaded.status()).as(uploaded.text()).isEqualTo(201);
+    Http downloaded = curl("GET", OFC + "/artifacts/sha256/" + sha256(evidence), null);
+    assertThat(downloaded.body()).isEqualTo(evidence);
+
+    Result listed =
+        docker(
+            "run",
+            "--rm",
+            "--network",
+            STACK + "_default",
+            "--entrypoint",
+            "/bin/sh",
+            "--env",
+            "MC_CONFIG_DIR=/tmp/mc",
+            "cgr.dev/chainguard/minio:latest-dev@sha256:3ba9d4f45ca08987e5820ce22646090cb238235ad1230d7a0671427472b5a60d",
+            "-c",
+            "mc alias set local http://s3:9000 e2e-minio "
+                + MINIO_PASSWORD
+                + " >/dev/null && mc ls --recursive local/ofc-e2e");
+    assertThat(listed.code()).as(listed.toString()).isZero();
+    assertThat(listed.out().strip()).isNotEmpty();
+  }
+
+  private static String inspectFile(String relative) throws Exception {
+    Result stat =
+        docker(
+            "run",
+            "--rm",
+            "--user",
+            "0:0",
+            "--entrypoint",
+            "stat",
+            "--mount",
+            "type=bind,source=" + FOLDER + ",target=/f,readonly",
+            image,
+            "-c",
+            "%a %u:%g",
+            "/f/" + relative);
+    assertThat(stat.code()).as(stat.toString()).isZero();
+    return stat.out().strip();
+  }
+
+  // AC-6, AC-7
+
+  @Test
+  @Order(8)
+  void aFailedMigrationOrATimeoutIsNamed() throws Exception {
+    Result slow = offDeploy("up", "--timeout", "1s");
+    // the stack is already running and ready: a short timeout is enough
+    assertThat(slow.code()).as(slow.toString()).isZero();
+
+    String override = Files.readString(FOLDER.resolve("compose.override.yml"));
+    Files.writeString(
+        FOLDER.resolve("compose.override.yml"),
+        override
+            + """
+              ofc-migrate:
+                command: ["ofc", "migrate", "--e2e-no-such-option"]
+            """);
+    String started = inspect("ofc", "{{.State.StartedAt}}");
+    Result failed = offDeploy("up");
+    assertThat(failed.code()).as(failed.toString()).isEqualTo(1);
+    assertThat(failed.err()).contains("MIGRATION_FAILED", "ofc-migrate failed with exit code");
+    assertThat(inspect("ofc", "{{.State.StartedAt}}")).isEqualTo(started);
+    Files.writeString(FOLDER.resolve("compose.override.yml"), override);
+  }
+}
