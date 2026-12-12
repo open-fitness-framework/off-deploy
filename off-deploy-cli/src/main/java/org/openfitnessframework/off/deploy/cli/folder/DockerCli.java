@@ -191,4 +191,41 @@ public final class DockerCli implements DockerHost {
         DockerException.Kind.FAILED,
         "Docker reports no registry digest for " + reference.repository());
   }
+
+  @Override
+  public java.util.Map<String, String> serviceEnvironment(String project, String service) {
+    ProcessRunner.Result ids =
+        docker(
+            SHORT,
+            "ps",
+            "--all",
+            "--filter",
+            "label=com.docker.compose.project=" + project,
+            "--filter",
+            "label=com.docker.compose.service=" + service,
+            "--format",
+            "{{.ID}}");
+    String id = ids.exitCode() == 0 ? firstLine(ids.out()) : "";
+    if (id.isEmpty()) {
+      return java.util.Map.of();
+    }
+    ProcessRunner.Result env =
+        docker(SHORT, "inspect", "--type", "container", "--format", "{{json .Config.Env}}", id);
+    if (env.exitCode() != 0) {
+      return java.util.Map.of();
+    }
+    java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+    try {
+      for (JsonNode entry : JSON.readTree(env.out())) {
+        String text = entry.asString("");
+        int equals = text.indexOf('=');
+        if (equals > 0) {
+          values.put(text.substring(0, equals), text.substring(equals + 1));
+        }
+      }
+    } catch (JacksonException e) {
+      return java.util.Map.of();
+    }
+    return values;
+  }
 }

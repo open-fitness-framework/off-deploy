@@ -122,4 +122,15 @@ public interface DockerHost {
    * @throws DockerException if the registry cannot be reached or has no such image
    */
   String pull(ImageReference reference) throws DockerException;
+
+  /**
+   * The environment of an existing container (running or not) of one service of a Compose project.
+   *
+   * @param project the Compose project name
+   * @param service the service
+   * @return its environment variables, empty if there is no such container or it cannot be read
+   */
+  default java.util.Map<String, String> serviceEnvironment(String project, String service) {
+    return java.util.Map.of();
+  }
 }

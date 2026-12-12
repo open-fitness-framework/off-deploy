@@ -94,7 +94,8 @@ final class SecretFiles {
     }
     for (Secret secret : tools.registry().secrets()) {
       Path file = secrets.resolve(secret.fileName());
-      if (exists(file)) {
+      Secret.Generator generator = secret.generator();
+      if (exists(file) || generator == null) {
         continue;
       }
       writeOne(secrets, file, secret, tools, random);
@@ -117,7 +118,7 @@ final class SecretFiles {
       throw WriteFailure.notWritable(secrets);
     }
     try {
-      byte[] content = secret.generator().generate(random);
+      byte[] content = java.util.Objects.requireNonNull(secret.generator()).generate(random);
       try {
         Files.write(temp, content);
       } finally {
@@ -141,8 +142,15 @@ final class SecretFiles {
     }
   }
 
-  /** Checks {@code secrets/} and every registered secret: type, mode, owner, not empty. */
-  static void check(Path folder, FolderTools tools, List<Finding> findings) {
+  /**
+   * Checks {@code secrets/} and every registered secret: type, mode, owner, not empty. A secret the
+   * operator provides is missing only when the settings require it.
+   */
+  static void check(
+      Path folder,
+      FolderTools tools,
+      java.util.Map<String, String> values,
+      List<Finding> findings) {
     Path secrets = folder.resolve(FOLDER);
     if (!exists(secrets)) {
       findings.add(
@@ -160,13 +168,17 @@ final class SecretFiles {
     for (Secret secret : tools.registry().secrets()) {
       Path file = secrets.resolve(secret.fileName());
       if (!exists(file)) {
-        findings.add(
-            Finding.error(
-                "SECRET_MISSING",
-                Quote.path(file)
-                    + " ("
-                    + secret.description()
-                    + ") is missing. Run off-deploy setup to create it"));
+        if (secret.generated()) {
+          findings.add(
+              Finding.error(
+                  "SECRET_MISSING",
+                  Quote.path(file)
+                      + " ("
+                      + secret.description()
+                      + ") is missing. Run off-deploy setup to create it"));
+        } else if (secret.requiredBy(values)) {
+          findings.add(missingOperatorSecret(secret));
+        }
         continue;
       }
       if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -181,14 +193,40 @@ final class SecretFiles {
               Finding.error(
                   "SECRET_EMPTY",
                   Quote.path(file)
-                      + " is empty. Remove it (sudo rm "
-                      + Quote.path(file)
-                      + ") and run off-deploy setup to create a new one"));
+                      + (secret.generated()
+                          ? " is empty. Remove it (sudo rm "
+                              + Quote.path(file)
+                              + ") and run off-deploy setup to create a new one"
+                          : " is empty. Pipe its value into " + secret.setCommand())));
         }
       } catch (IOException e) {
         findings.add(unreadable(file));
       }
     }
+  }
+
+  /**
+   * The error for a secret the operator provides that the settings require but that is missing.
+   *
+   * @param secret the secret
+   * @return the finding, naming the command that sets it
+   */
+  static Finding missingOperatorSecret(Secret secret) {
+    Secret.Requirement requirement = secret.requiredWhen();
+    return Finding.error(
+        "SECRET_MISSING",
+        "secrets/"
+            + secret.fileName()
+            + " ("
+            + secret.description()
+            + ") is missing"
+            + (requirement == null
+                ? ""
+                : ", and " + requirement.setting() + "=" + requirement.value() + " needs it")
+            + ". Pipe its value from your secrets store into "
+            + secret.setCommand()
+            + ", e.g. your-store get <name> | "
+            + secret.setCommand());
   }
 
   private static void checkModeAndOwner(

@@ -505,12 +505,14 @@ public final class DeploymentFolder {
     if (release != null && Names.releaseImage(image) == null) {
       release(release, self, findings);
     }
-    SecretFiles.check(folder, tools, findings);
-    checkAccounts(folder, findings);
-
     Map<String, String> all = new LinkedHashMap<>();
     for (Setting setting : tools.registry().settings()) {
       all.put(setting.name(), values.getOrDefault(setting.name(), ""));
+    }
+    SecretFiles.check(folder, tools, all, findings);
+    checkAccounts(folder, findings);
+    if (!stackName.isEmpty()) {
+      StackRegistration.publicUrlChange(tools, stackName, all, findings);
     }
     HostNames hosts = HostNames.derive(all, new ArrayList<>());
     if (!image.isEmpty()) {

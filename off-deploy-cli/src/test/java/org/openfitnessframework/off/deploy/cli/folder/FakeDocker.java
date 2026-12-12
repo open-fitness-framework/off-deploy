@@ -28,6 +28,7 @@ public final class FakeDocker implements DockerHost {
   public @Nullable DockerException pullFailure;
   public @Nullable DockerException listFailure;
   public final List<String> pulled = new ArrayList<>();
+  public final Map<String, Map<String, String>> serviceEnvironments = new HashMap<>();
 
   /** The default fake. */
   public FakeDocker() {}
@@ -65,5 +66,10 @@ public final class FakeDocker implements DockerHost {
       throw pullFailure;
     }
     return DIGEST;
+  }
+
+  @Override
+  public Map<String, String> serviceEnvironment(String project, String service) {
+    return serviceEnvironments.getOrDefault(project + "/" + service, Map.of());
   }
 }
