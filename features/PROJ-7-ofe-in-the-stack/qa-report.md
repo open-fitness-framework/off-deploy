@@ -38,7 +38,7 @@
 - ✅ EC-1: an operator's account `ofe` → `setup` and `check` exit 2 with `ACCOUNT_RESERVED` (`OfeRegistrationTest`)
 - ✅ EC-2: deleted `ofe-client-secret` → new secret, hash replaced, old secret no longer matches (`OfeRegistrationTest`)
 - ⏳ EC-3, EC-4, EC-5, EC-7: behaviour of the OFE and Docker; not tested here (EC-3 follows from the 5-minute refresh, AC-14)
-- ✅ EC-6: a mode or port change after the first `up` → `ISSUER_CHANGED`; before it → `ISSUER_KEY_MISMATCH` with "delete the key and run setup" (`OfeRegistrationTest`)
+- ✅ EC-6: a mode or port change after the first `up` → `ISSUER_CHANGED`; after the operator deletes the record (or before the first `up`), `up` and `setup` move the key of the old issuer to `secrets/ofe-signing-key.replaced-<UTC time>` (same mode and owner) and generate one for the new issuer, so the stack starts (`StackCommandsTest.afterAModeChangeDeletingTheRecordIsEnoughToStartAgain`, `OfeRegistrationTest`); with a record the key is never replaced; `check` only warns (`ISSUER_KEY_MISMATCH`)
 - ✅ EC-8: `OFE_HOST` sets issuer, alias and site (`OfeRegistrationTest`, generated configuration)
 - ✅ EC-9: without the record a missing key is generated (`OfeRegistrationTest`)
 
@@ -48,13 +48,13 @@
 - ✅ AC-14, AC-16: 300 s and 30 s with a test clock (`TokenRefreshTest`), no wall-clock threshold
 
 ## Bugs
-- none open. Found during the build: `setup` generates the key for the issuer of that moment, and a later change of `HTTPS_PORT` (as in the stack test) made `up` fail. Kept as the designed refusal `ISSUER_KEY_MISMATCH` with a clear fix (delete the key, run `setup`); an automatic replacement would go against the PROJ-6 record that generated secrets are never replaced
+- none open. Round 2 after the acceptance (finding F-1, EC-6): the earlier refusal of a key of another issuer was replaced by the human's decision (option B with the move-aside rule): without an issuer record, `setup` and `up` move the old key aside and generate a new one; the stack test no longer deletes the key by hand. The help text of `status` now names the OFE, and that of `logs` the services `ofe`, `runner` and `token-refresh`. Security: the moved-aside key keeps mode `0600` and owner `10001:10001` (a rename in `secrets/`), and the printed line holds issuers and the file name only, never key material (asserted in `StackCommandsTest`).
 
 ## Security
 - No findings. Checked: the token and the client secret never appear in logs or output (`TokenRefreshTest`; `StackIT` greps the stack's logs); form values are URL-encoded and the token response is validated before it is written; the token file is written `0600` through a temporary file; `token-refresh` runs read-only with only its own secret; the runner has no network, no secrets, no capabilities, a read-only root and only the check settings; the reserved account cannot be taken over, rotated or removed through the CLI; `/health` and `/metrics` are 404 through the proxy; keys in tests are generated at test time
 
 ## Automated Tests
-- Unit: `./mvnw -B verify` green: token 130 tests, CLI 108 tests (new: `OfeRegistrationTest`, `TokenRefreshTest`, reserved-account, token-refresh and up/status tests), coverage gates met; `spotless:check`, `scripts/check-bundle` (now with jq checks of the generated configuration), `shellcheck`, `hadolint`, `actionlint`, compose-test green
+- Unit: `./mvnw -B verify` green: token 130 tests, CLI 110 tests (new: `OfeRegistrationTest`, `TokenRefreshTest`, reserved-account, token-refresh and up/status tests), coverage gates met; `spotless:check`, `scripts/check-bundle` (now with jq checks of the generated configuration), `shellcheck`, `hadolint`, `actionlint`, compose-test green
 - E2E: `StackIT` extended for AC-1, 2, 5, 6, 7, 9, 13, 15, 18, 21, 22, 23; runs only in CI with Docker
 
 ## Screenshots
