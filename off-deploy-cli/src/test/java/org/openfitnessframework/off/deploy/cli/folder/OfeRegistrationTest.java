@@ -227,20 +227,29 @@ class OfeRegistrationTest {
     assertThat(OfeRegistration.issuer(Map.of("MODE", "domain"))).isNull();
   }
 
-  // a key for an issuer the settings no longer give, before the OFE ever started with it
+  // a key of another issuer before the OFE ever started with it (no record): refused, never
+  // replaced; a new one only after the operator deletes it
 
   @Test
-  void anUnusedKeyOfAnotherIssuerIsReplacedBySetup() throws Exception {
+  void aKeyOfAnotherIssuerIsRefusedUntilTheOperatorDeletesIt() throws Exception {
     Path dir = setupOk();
+    byte[] key = Files.readAllBytes(key(dir));
     set(dir, "HTTPS_PORT", "8443");
     set(dir, "HTTP_PORT", "8080");
 
     Report check = check();
-    assertThat(check.exitCode()).isZero();
-    assertThat(codes(check)).containsExactly("ISSUER_KEY_UNUSED");
+    assertThat(check.exitCode()).isEqualTo(2);
+    assertThat(codes(check)).containsExactly("ISSUER_KEY_MISMATCH");
+    assertThat(messages(check))
+        .contains("https://ofe.localhost/", "https://ofe.localhost:8443/")
+        .contains("delete secrets/ofe-signing-key and run off-deploy setup");
 
-    Report setup = setup();
-    assertThat(setup.exitCode()).as(setup.all().toString()).isZero();
+    setupOk();
+    assertThat(Files.readAllBytes(key(dir))).isEqualTo(key);
+    assertThat(codes(check())).containsExactly("ISSUER_KEY_MISMATCH");
+
+    Files.delete(key(dir));
+    setupOk();
     assertThat(OfeSigningKey.kid(key(dir))).startsWith("https://ofe.localhost:8443/#key-");
     assertThat(owners.owner(key(dir))).isEqualTo(SERVICE);
     assertThat(check().all()).isEmpty();

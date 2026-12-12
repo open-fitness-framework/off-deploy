@@ -301,7 +301,8 @@ class StackRegistrationTest {
   void publicUrlsCarryTheHttpsPortAndAChangedUrlIsWarnedAbout() throws Exception {
     Path dir = setup(null);
     set(dir, "HTTPS_PORT", "8443", "HTTP_PORT", "8080");
-    assertThat(codes(check(dir))).containsExactly("ISSUER_KEY_UNUSED");
+    assertThat(codes(check(dir))).containsExactly("ISSUER_KEY_MISMATCH");
+    Files.delete(dir.resolve("secrets/ofe-signing-key"));
     setup(null);
 
     Map<String, String> values = new HashMap<>(Map.of("MODE", "local", "HTTPS_PORT", "8443"));

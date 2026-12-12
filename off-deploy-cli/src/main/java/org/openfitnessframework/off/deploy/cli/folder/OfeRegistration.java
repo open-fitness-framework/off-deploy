@@ -5,9 +5,6 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.SecureRandom;
-import java.time.Instant;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -130,7 +127,7 @@ public final class OfeRegistration implements FolderRegistration {
 
   @Override
   public List<SetupStep> setupSteps() {
-    return List.of(OfeRegistration::replaceUnusedKey, ReservedAccount::setup);
+    return List.of(ReservedAccount::setup);
   }
 
   /**
@@ -258,86 +255,24 @@ public final class OfeRegistration implements FolderRegistration {
     }
     if (!OfeSigningKey.belongsTo(kid, issuer)) {
       findings.add(
-          Finding.warning(
-              "ISSUER_KEY_UNUSED",
+          Finding.error(
+              "ISSUER_KEY_MISMATCH",
               "secrets/"
                   + SIGNING_KEY
                   + " belongs to the issuer "
                   + OfeSigningKey.issuerOf(kid)
                   + " (its kid), but the settings give the issuer "
                   + issuer
-                  + ". The OFE has not started with it (there is no "
+                  + " (from MODE, DOMAIN, OFE_HOST and HTTPS_PORT), and the OFE refuses a key of"
+                  + " another issuer. There is no "
                   + IssuerRecord.FILE
-                  + "), so off-deploy setup or up replaces it with a new key for "
-                  + issuer));
-    }
-  }
-
-  /**
-   * Replaces a signing key the OFE never started with (no issuer record) whose {@code kid} names
-   * another issuer than the settings give, e.g. after {@code HTTPS_PORT} or {@code DOMAIN} changed
-   * between {@code setup} and the first {@code up}. With a record nothing is replaced.
-   *
-   * @param folder the deployment folder
-   * @param values the settings' values
-   * @param random the source of randomness
-   * @param now the time
-   * @param tools owners and the registry
-   * @param findings receives a write error
-   * @return what was replaced, for the command's output, or null if nothing was
-   */
-  public static @Nullable String replaceUnusedKey(
-      Path folder,
-      Map<String, String> values,
-      SecureRandom random,
-      Instant now,
-      FolderTools tools,
-      List<Finding> findings) {
-    String issuer = issuer(values);
-    Path key = folder.resolve(SecretFiles.FOLDER).resolve(SIGNING_KEY);
-    if (issuer == null
-        || IssuerRecord.exists(folder)
-        || !Files.isRegularFile(key, LinkOption.NOFOLLOW_LINKS)) {
-      return null;
-    }
-    String kid;
-    try {
-      kid = OfeSigningKey.kid(key);
-    } catch (IOException e) {
-      return null;
-    }
-    if (kid == null || OfeSigningKey.belongsTo(kid, issuer)) {
-      return null;
-    }
-    byte[] content = OfeSigningKey.generate(issuer, random, now);
-    try {
-      if (!new FolderAccess(tools).writeSecret(key, content, findings)) {
-        return null;
-      }
-    } finally {
-      Arrays.fill(content, (byte) 0);
-    }
-    return "a new secrets/"
-        + SIGNING_KEY
-        + " for the issuer "
-        + issuer
-        + " (the OFE never started with the one for "
-        + OfeSigningKey.issuerOf(kid)
-        + ")";
-  }
-
-  /** {@code setup}: the unused key of another issuer replaced. */
-  static void replaceUnusedKey(FolderState state, Report report) {
-    String replaced =
-        replaceUnusedKey(
-            state.folder(),
-            state.values(),
-            state.random(),
-            state.now(),
-            state.tools(),
-            report.findings());
-    if (replaced != null) {
-      report.added(replaced);
+                  + ", so the OFE has not issued reports with this stack's settings: delete"
+                  + " secrets/"
+                  + SIGNING_KEY
+                  + " and run off-deploy setup, which generates a key for "
+                  + issuer
+                  + ". Keep the old key instead if reports were issued with it, and change the"
+                  + " settings back"));
     }
   }
 }
