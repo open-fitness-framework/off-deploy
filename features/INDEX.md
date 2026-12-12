@@ -9,7 +9,7 @@ Next free ID: PROJ-15
 | PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check | Platform | Done | [PROJ-3-health-check](PROJ-3-health-check/) |
-| PROJ-4 | Token server: accounts, client-credentials endpoint, minting, two-phase key rotation | Product | Planned | [PROJ-4-token-server](PROJ-4-token-server/) |
+| PROJ-4 | Token server: accounts, client-credentials endpoint, minting, two-phase key rotation | Product | Done | [PROJ-4-token-server](PROJ-4-token-server/) |
 | PROJ-5 | Deployment folder: host wrapper, `setup` and `check`, settings and secrets registry, release reference, host checks | Product | Done | [PROJ-5-deployment-folder](PROJ-5-deployment-folder/) |
 | PROJ-6 | Compose stack: Caddy, OFC, OVA, PostgreSQL, file or S3 storage, domain and local mode at the edge, `up`/`down`/`logs`/`status`, `secret set`, metrics profile | Product | Planned | [PROJ-6-compose-stack](PROJ-6-compose-stack/) |
 | PROJ-7 | OFE and runner in the stack: token wiring, publishing to the OFC, OFE token refresh | Product | Roadmap | |
