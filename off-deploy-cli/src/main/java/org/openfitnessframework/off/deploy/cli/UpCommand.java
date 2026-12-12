@@ -4,11 +4,14 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.cli.folder.DeploymentFolder;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.IssuerRecord;
+import org.openfitnessframework.off.deploy.cli.folder.OfeKeyReplacement;
 import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.OfeSigningKey;
 import org.openfitnessframework.off.deploy.cli.folder.Report;
@@ -27,7 +30,8 @@ import picocli.CommandLine.Option;
           + " the public URLs. Changes only what changed since the last up; the OFE and its"
           + " runner are always recreated together.",
       "The first up that starts the OFE records its issuer and signing key in ofe-issuer.yaml;"
-          + " later runs refuse another issuer or key.",
+          + " later runs refuse another issuer or key. Without that record, a signing key of"
+          + " another issuer is moved to secrets/ofe-signing-key.replaced-<time> and replaced.",
       "Exit codes: 0 ready, 1 a migration failed or a service is not ready in time, 2 invalid"
           + " settings or a port in use, 4 Docker or a registry unreachable."
     })
@@ -91,7 +95,8 @@ final class UpCommand extends StackCommand {
 
   /**
    * Records the OFE's issuer and its key's kid in the folder before the OFE starts for the first
-   * time (AC-9); a later up leaves the record unchanged. check has compared both with it.
+   * time (AC-9); a later up leaves the record unchanged. check has compared both with it. Without a
+   * record, a key of another issuer is moved aside and replaced first (EC-6).
    */
   @Nullable Finding recordIssuer(StackEnvironment environment) {
     Path folder = environment.folder();
@@ -99,6 +104,24 @@ final class UpCommand extends StackCommand {
       return null;
     }
     String issuer = OfeRegistration.issuer(environment.values());
+    if (issuer != null) {
+      List<Finding> findings = new ArrayList<>();
+      String replaced =
+          OfeKeyReplacement.replace(
+              folder,
+              issuer,
+              context.tools(),
+              context.random(),
+              context.clock().instant(),
+              findings);
+      if (!findings.isEmpty()) {
+        return findings.get(0);
+      }
+      if (replaced != null) {
+        context.err().println(replaced);
+        context.err().flush();
+      }
+    }
     String kid;
     try {
       kid = OfeSigningKey.kid(folder.resolve("secrets").resolve(OfeRegistration.SIGNING_KEY));

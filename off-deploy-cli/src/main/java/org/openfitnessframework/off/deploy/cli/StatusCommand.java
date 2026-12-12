@@ -10,8 +10,8 @@ import picocli.CommandLine.Option;
     name = "status",
     mixinStandardHelpOptions = true,
     description = {
-      "Prints one line per component of the /health of the OFC, the OVA and the token server,"
-          + " read over the stack's private network with the health tokens in secrets/.",
+      "Prints one line per component of the /health of the OFE, the OFC, the OVA and the token"
+          + " server, read over the stack's private network with the health tokens in secrets/.",
       "Exit codes: 0 all up or degraded, 1 a critical component is down, 4 a service cannot be"
           + " reached."
     })

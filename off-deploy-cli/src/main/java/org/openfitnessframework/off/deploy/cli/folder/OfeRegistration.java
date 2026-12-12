@@ -127,7 +127,7 @@ public final class OfeRegistration implements FolderRegistration {
 
   @Override
   public List<SetupStep> setupSteps() {
-    return List.of(ReservedAccount::setup);
+    return List.of(OfeKeyReplacement::setup, ReservedAccount::setup);
   }
 
   /**
@@ -210,9 +210,10 @@ public final class OfeRegistration implements FolderRegistration {
                   + IssuerRecord.FILE
                   + " only if no report was issued under "
                   + record.issuer()
-                  + "; then also delete secrets/"
+                  + "; off-deploy up then moves secrets/"
                   + SIGNING_KEY
-                  + " (its kid names the recorded issuer) and run off-deploy setup and up"));
+                  + " (its kid names the recorded issuer) aside and generates a key for "
+                  + issuer));
     }
     Path key = state.folder().resolve(SecretFiles.FOLDER).resolve(SIGNING_KEY);
     if (!Files.isRegularFile(key, LinkOption.NOFOLLOW_LINKS)) {
@@ -255,7 +256,7 @@ public final class OfeRegistration implements FolderRegistration {
     }
     if (!OfeSigningKey.belongsTo(kid, issuer)) {
       findings.add(
-          Finding.error(
+          Finding.warning(
               "ISSUER_KEY_MISMATCH",
               "secrets/"
                   + SIGNING_KEY
@@ -266,13 +267,12 @@ public final class OfeRegistration implements FolderRegistration {
                   + " (from MODE, DOMAIN, OFE_HOST and HTTPS_PORT), and the OFE refuses a key of"
                   + " another issuer. There is no "
                   + IssuerRecord.FILE
-                  + ", so the OFE has not issued reports with this stack's settings: delete"
-                  + " secrets/"
-                  + SIGNING_KEY
-                  + " and run off-deploy setup, which generates a key for "
+                  + ", so off-deploy up and setup move the key to secrets/"
+                  + OfeKeyReplacement.REPLACED_PREFIX
+                  + "<time> and generate one for "
                   + issuer
-                  + ". Keep the old key instead if reports were issued with it, and change the"
-                  + " settings back"));
+                  + ". If reports were issued with the old key, change the settings back"
+                  + " instead"));
     }
   }
 }
