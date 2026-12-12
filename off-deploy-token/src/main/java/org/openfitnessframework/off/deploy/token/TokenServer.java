@@ -31,6 +31,7 @@ import org.openfitnessframework.off.deploy.token.internal.HealthChecks;
 import org.openfitnessframework.off.deploy.token.internal.HealthComponent;
 import org.openfitnessframework.off.deploy.token.internal.HealthToken;
 import org.openfitnessframework.off.deploy.token.internal.JwksPublishedProbe;
+import org.openfitnessframework.off.deploy.token.internal.TokenMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.json.JsonMapper;
@@ -112,6 +113,7 @@ public final class TokenServer implements AutoCloseable {
   private final AtomicReference<SigningKeys.@Nullable Key> lastKey = new AtomicReference<>();
   private final HealthChecks checks;
   private final Javalin app;
+  private final TokenMetrics metrics;
 
   private TokenServer(
       TokenServerSettings settings,
@@ -130,6 +132,7 @@ public final class TokenServer implements AutoCloseable {
         new TokenFiles.Cached<>(
             settings.clientSecretsFile(), "client-secrets", ClientSecrets::parse);
     this.checks = new HealthChecks(components == null ? components() : components);
+    this.metrics = new TokenMetrics(health.version(), health.commit());
     this.app =
         Javalin.create(config -> {
           config.startup.showJavalinBanner = false;
@@ -137,6 +140,12 @@ public final class TokenServer implements AutoCloseable {
           config.concurrency.useVirtualThreads = true;
           config.jetty.threadPool = threadPool();
           config.routes.before(TokenServer::requestId);
+          config.routes.after(ctx -> {
+            // the start-up warm-up (warmUpHttp) is not a client's request
+            if (!"warm-up".equals(ctx.header(REQUEST_ID_HEADER))) {
+              metrics.request(ctx.path(), ctx.method().name(), ctx.statusCode());
+            }
+          });
           config.routes.get("/livez", ctx -> ctx.contentType(TEXT).result("ok"));
           config.routes.get("/readyz", this::readyz);
           config.routes.get("/health", this::health);
@@ -161,9 +170,65 @@ public final class TokenServer implements AutoCloseable {
   public static TokenServer start(
       TokenServerSettings settings, TokenSettings tokens, HealthSettings health)
       throws SettingsException {
+    return start(settings, tokens, health, MetricsSettings.off());
+  }
+
+  /**
+   * Starts the server on all interfaces, and its management port when metrics are on.
+   *
+   * @param settings port and files
+   * @param tokens issuer, audiences and the stack's organisation
+   * @param health the health settings
+   * @param metricsSettings whether and where {@code /metrics} is served
+   * @return the running server
+   * @throws SettingsException if the health token file is named but cannot be read or is empty, or
+   *     the management port cannot be opened
+   */
+  public static TokenServer start(
+      TokenServerSettings settings,
+      TokenSettings tokens,
+      HealthSettings health,
+      MetricsSettings metricsSettings)
+      throws SettingsException {
     TokenServer server = start(settings, tokens, health, null, Clock.systemUTC(), WARM_UP_ROUNDS);
+    server.serveMetrics(metricsSettings);
     server.warmUpHttp(WARM_UP_ROUNDS);
     return server;
+  }
+
+  /**
+   * Opens the management port when metrics are on.
+   *
+   * @param metricsSettings the settings
+   * @throws SettingsException if the port cannot be opened; the server is stopped then
+   */
+  void serveMetrics(MetricsSettings metricsSettings) throws SettingsException {
+    if (!metricsSettings.enabled()) {
+      return;
+    }
+    try {
+      metrics.serve(metricsSettings.port());
+    } catch (IOException e) {
+      close();
+      throw new SettingsException(
+          "METRICS_PORT_IN_USE",
+          "the management port "
+              + metricsSettings.port()
+              + " cannot be opened ("
+              + e.getClass().getSimpleName()
+              + "). Set another "
+              + MetricsSettings.PORT_VARIABLE);
+    }
+    LOG.info("metrics on management port {}", metrics.port());
+  }
+
+  /**
+   * The management port.
+   *
+   * @return the port, or -1 when metrics are off
+   */
+  public int metricsPort() {
+    return metrics.port();
   }
 
   /**
@@ -551,6 +616,7 @@ public final class TokenServer implements AutoCloseable {
         LOG.info(
             "event=client_refused client_id=- request_id={} reason=authorization_header",
             requestId);
+        metrics.refused("authorization_header");
         invalidClient(ctx);
         return;
       }
@@ -589,6 +655,7 @@ public final class TokenServer implements AutoCloseable {
             "event=client_refused client_id={} request_id={} reason=no_credentials",
             id == null ? "-" : loggable(id),
             requestId);
+        metrics.refused("no_credentials");
         invalidClient(ctx);
         return;
       }
@@ -618,6 +685,7 @@ public final class TokenServer implements AutoCloseable {
           loggable(credentials.id()),
           requestId,
           refusal);
+      metrics.refused(refusal);
       invalidClient(ctx);
       return;
     }
@@ -640,6 +708,7 @@ public final class TokenServer implements AutoCloseable {
         audience.get().id(),
         key.kid(),
         requestId);
+    metrics.issued(audience.get().id());
     Map<String, Object> response = new LinkedHashMap<>();
     response.put("access_token", jwt);
     response.put("token_type", "Bearer");
@@ -670,5 +739,6 @@ public final class TokenServer implements AutoCloseable {
   public void close() {
     app.stop();
     checks.close();
+    metrics.close();
   }
 }
