@@ -3,11 +3,17 @@ package org.openfitnessframework.off.deploy.token;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
 import java.io.IOException;
+import java.net.URI;
 import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -70,6 +76,9 @@ public final class TokenServer implements AutoCloseable {
   // threads
   private static final int MAX_PLATFORM_THREADS = 16;
   private static final int MIN_PLATFORM_THREADS = 2;
+  // Tokens minted per audience and requests sent at start (warmUp, warmUpHttp)
+  private static final int WARM_UP_ROUNDS = 200;
+  private static final Duration WARM_UP_TIMEOUT = Duration.ofSeconds(10);
   private static final String INVALID_CLIENT =
       "{\"error\":\"invalid_client\",\"error_description\":\"Client authentication failed.\"}";
 
@@ -152,7 +161,70 @@ public final class TokenServer implements AutoCloseable {
   public static TokenServer start(
       TokenServerSettings settings, TokenSettings tokens, HealthSettings health)
       throws SettingsException {
-    return start(settings, tokens, health, null, Clock.systemUTC());
+    TokenServer server = start(settings, tokens, health, null, Clock.systemUTC(), WARM_UP_ROUNDS);
+    server.warmUpHttp(WARM_UP_ROUNDS);
+    return server;
+  }
+
+  /**
+   * Sends requests to the server's own {@code POST /token} over the loopback interface, so that
+   * Jetty's and Javalin's request path is compiled before the first clients arrive. The requests
+   * name an unsupported grant type: they pass the whole HTTP path up to the grant check and leave
+   * no log line and no token. A failure only costs the warm-up, so it is logged and ignored.
+   *
+   * @param rounds how many requests to send
+   */
+  void warmUpHttp(int rounds) {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port() + TOKEN_PATH))
+            .version(HttpClient.Version.HTTP_1_1)
+            .timeout(WARM_UP_TIMEOUT)
+            .header("Content-Type", FORM)
+            .header(REQUEST_ID_HEADER, "warm-up")
+            .POST(HttpRequest.BodyPublishers.ofString("grant_type=warm-up&audience=ofe"))
+            .build();
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      for (int i = 0; i < rounds; i++) {
+        client.send(request, HttpResponse.BodyHandlers.discarding());
+      }
+    } catch (IOException e) {
+      LOG.warn("warm-up of the token endpoint failed: {}", e.toString());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
+   * Runs the work of {@code POST /token} (form parsing, secret hashing, minting and signing) a
+   * number of times with a throw-away key and account, so that the JIT compiler has compiled it
+   * before the first clients arrive. Under the CPU limit of docs/operations.md (0.25 vCPU)
+   * compiling during a burst of first requests otherwise costs more CPU time than answering them
+   * (PROJ-4, AC-24). The tokens are thrown away; the key exists only in memory and is never
+   * published.
+   *
+   * @param tokens issuer, audiences and the stack's organisation
+   * @param rounds how many tokens to mint per audience
+   */
+  static void warmUp(TokenSettings tokens, int rounds) {
+    Instant now = Instant.now();
+    SigningKeys.Key key = SigningKeys.first(now, new SecureRandom()).signingKey(now);
+    Account account = new Account("warm-up", null, List.of(Role.values()), "Warm-up", false);
+    ClientSecrets none;
+    try {
+      none = ClientSecrets.parse(ClientSecrets.EMPTY.getBytes(StandardCharsets.UTF_8), "warm-up");
+    } catch (TokenFileException e) {
+      throw new IllegalStateException(e);
+    }
+    byte[] body =
+        "grant_type=client_credentials&client_id=warm-up&client_secret=x&audience=ofe"
+            .getBytes(StandardCharsets.UTF_8);
+    for (int i = 0; i < rounds; i++) {
+      form(body);
+      none.matches(account.id(), "warm-up-secret-" + i);
+      for (Audience audience : Audience.values()) {
+        Tokens.mint(account, audience, tokens, key, now, Tokens.CLIENT_TOKEN_LIFETIME);
+      }
+    }
   }
 
   /**
@@ -173,7 +245,20 @@ public final class TokenServer implements AutoCloseable {
       @Nullable List<HealthComponent> components,
       Clock clock)
       throws SettingsException {
+    return start(settings, tokens, health, components, clock, 0);
+  }
+
+  private static TokenServer start(
+      TokenServerSettings settings,
+      TokenSettings tokens,
+      HealthSettings health,
+      @Nullable List<HealthComponent> components,
+      Clock clock,
+      int warmUpRounds)
+      throws SettingsException {
     HealthToken token = readToken(health.tokenFile());
+    // Before the server listens: the first clients meet compiled minting and signing code
+    warmUp(tokens, warmUpRounds);
     TokenServer server = new TokenServer(settings, tokens, health, token, components, clock);
     server.app.start(settings.port());
     LOG.info(
