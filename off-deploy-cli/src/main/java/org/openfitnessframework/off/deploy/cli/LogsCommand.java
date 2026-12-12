@@ -12,7 +12,8 @@ import picocli.CommandLine.Parameters;
     name = "logs",
     mixinStandardHelpOptions = true,
     description = {
-      "Shows the JSON log lines of one service (proxy, postgres, ofc, ova, token-server) or of"
+      "Shows the JSON log lines of one service (proxy, postgres, ofc, ova, ofe, runner,"
+          + " token-server, token-refresh) or of"
           + " all, as Docker keeps them. --follow keeps showing new lines until Ctrl-C."
     })
 final class LogsCommand extends StackCommand {

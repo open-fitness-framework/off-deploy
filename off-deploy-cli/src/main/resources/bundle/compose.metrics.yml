@@ -1,7 +1,16 @@
-# Added by the CLI with METRICS=on: the OFC, the OVA and the token server serve Prometheus metrics on
+# Added by the CLI with METRICS=on: the OFE, the OFC, the OVA and the token server serve Prometheus
+# metrics on
 # port 9464 on the internal network <STACK_NAME>-metrics, which an operator's Prometheus container
 # joins by that name. Nothing of it is published on the host or routed through the proxy.
+# The OFE's check runner never joins it (it has no network).
 services:
+  ofe:
+    environment:
+      OFE_METRICS_ENABLED: "true"
+      OFE_METRICS_PORT: "9464"
+    networks:
+      - default
+      - metrics
   ofc:
     environment:
       OFC_METRICS_ENABLED: "true"

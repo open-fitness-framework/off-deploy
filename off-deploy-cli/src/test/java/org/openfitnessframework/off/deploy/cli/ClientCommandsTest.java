@@ -220,12 +220,34 @@ class ClientCommandsTest {
     assertThat(run("check")).as(err::toString).isZero();
   }
 
+  // PROJ-7 AC-17: the OFE's account is not the operator's to change
+
+  @Test
+  void theReservedAccountCannotBeAddedRotatedOrRemoved() throws Exception {
+    byte[] accounts = Files.readAllBytes(accountsFile());
+    byte[] hashes = Files.readAllBytes(secretsFile());
+    byte[] secret = Files.readAllBytes(folder.resolve("secrets/ofe-client-secret"));
+
+    for (String[] call :
+        List.of(
+            new String[] {"client", "add", "ofe", "--roles", "ofc:publish"},
+            new String[] {"client", "secret", "ofe"},
+            new String[] {"client", "remove", "ofe", "--yes"})) {
+      assertThat(run(call)).as(String.join(" ", call)).isEqualTo(2);
+      assertThat(err.toString()).startsWith("ERROR CLIENT_RESERVED:").contains("ofe");
+      assertThat(out.toString()).isEmpty();
+    }
+    assertThat(Files.readAllBytes(accountsFile())).isEqualTo(accounts);
+    assertThat(Files.readAllBytes(secretsFile())).isEqualTo(hashes);
+    assertThat(Files.readAllBytes(folder.resolve("secrets/ofe-client-secret"))).isEqualTo(secret);
+  }
+
   // AC-7, AC-23
 
   @Test
   void listShowsNoSecretOrHash() throws Exception {
     assertThat(run("client", "list")).isZero();
-    assertThat(out.toString()).contains("No clients yet");
+    assertThat(out.toString()).contains("ofe", "ofc:publish").doesNotContain("No clients yet");
     assertThat(
             run("client", "add", "ci-acme", "--roles", "ofe:submit,ova:evaluate", "--org", "acme"))
         .isZero();
@@ -237,19 +259,20 @@ class ClientCommandsTest {
 
     assertThat(run("client", "list")).isZero();
     assertThat(out.toString().lines().toList())
-        .hasSize(3)
+        .hasSize(4)
         .anySatisfy(
             l -> assertThat(l).startsWith("ID").contains("ORG", "ROLES", "LABEL", "REMOVED"))
+        .anySatisfy(l -> assertThat(l).startsWith("ofe ").contains("local", "ofc:publish", "no"))
         .anySatisfy(l -> assertThat(l).contains("ci-acme", "acme", "ofe:submit,ova:evaluate", "no"))
         .anySatisfy(l -> assertThat(l).contains("pub", "local", "ofc:publish", "Acme", "yes"));
     assertThat(out.toString()).doesNotContain(secret).doesNotContain(hash);
 
     assertThat(run("client", "list", "--json")).isZero();
     JsonNode clients = JSON.readTree(out.toString()).get("clients");
-    assertThat(clients.size()).isEqualTo(2);
+    assertThat(clients.size()).isEqualTo(3);
     assertThat(clients.get(0).propertyNames())
         .containsExactly("id", "org", "roles", "label", "removed");
-    assertThat(clients.get(1).get("removed").asBoolean()).isTrue();
+    assertThat(clients.get(2).get("removed").asBoolean()).isTrue();
     assertThat(out.toString()).doesNotContain(secret).doesNotContain(hash);
   }
 
@@ -369,8 +392,9 @@ class ClientCommandsTest {
     } finally {
       executor.shutdown();
     }
-    assertThat(Accounts.read(accountsFile()).activeIds()).containsExactlyInAnyOrder("one", "two");
-    assertThat(secrets().ids()).containsExactlyInAnyOrder("one", "two");
+    assertThat(Accounts.read(accountsFile()).activeIds())
+        .containsExactlyInAnyOrder("ofe", "one", "two");
+    assertThat(secrets().ids()).containsExactlyInAnyOrder("ofe", "one", "two");
   }
 
   @Test
@@ -381,7 +405,7 @@ class ClientCommandsTest {
     assertThat(run("client", "add", "ci", "--roles", "ofe:submit")).isEqualTo(2);
     assertThat(err.toString()).startsWith("ERROR OWNER_NOT_SETTABLE:");
     assertThat(Files.readAllBytes(accountsFile())).isEqualTo(accounts);
-    assertThat(secrets().ids()).isEmpty();
+    assertThat(secrets().ids()).containsExactly("ofe");
     assertThat(out.toString()).isEmpty();
   }
 
@@ -394,7 +418,7 @@ class ClientCommandsTest {
     assertThat(err.toString())
         .startsWith("WARNING SECRET_OWNER_WRONG:")
         .contains("sudo chown 10001:10001");
-    assertThat(secrets().ids()).containsExactly("ci");
+    assertThat(secrets().ids()).containsExactly("ofe", "ci");
   }
 
   // AC-15
@@ -535,8 +559,8 @@ class ClientCommandsTest {
     assertThat(run("check")).isEqualTo(2);
     assertThat(err.toString())
         .contains("ERROR ACCOUNTS_INVALID:")
-        .contains("account 3 (other): ofe:boss is not a role")
-        .contains("account 2 (ci): the id is used by an earlier account");
+        .contains("account 4 (other): ofe:boss is not a role")
+        .contains("account 3 (ci): the id is used by an earlier account");
 
     Files.writeString(accountsFile(), valid + "  - id: by-hand\n    roles: [ofe:submit]\n");
     assertThat(run("check")).isEqualTo(2);
@@ -554,7 +578,7 @@ class ClientCommandsTest {
   @Test
   void setupRegistersTheStackOrganisationAndTheHashesFile() throws Exception {
     assertThat(Files.readString(folder.resolve(".env"))).contains("\nSTACK_ORG=local\n");
-    assertThat(Files.readString(secretsFile())).isEqualTo("{\"clients\":[]}\n");
+    assertThat(secrets().ids()).containsExactly("ofe");
     assertThat(owners.owner(secretsFile())).isEqualTo(SERVICE);
 
     Path domain = temp.resolve("domain");

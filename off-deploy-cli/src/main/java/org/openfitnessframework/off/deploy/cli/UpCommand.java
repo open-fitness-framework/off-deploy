@@ -1,11 +1,19 @@
 package org.openfitnessframework.off.deploy.cli;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.cli.folder.DeploymentFolder;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
+import org.openfitnessframework.off.deploy.cli.folder.IssuerRecord;
+import org.openfitnessframework.off.deploy.cli.folder.OfeKeyReplacement;
+import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
+import org.openfitnessframework.off.deploy.cli.folder.OfeSigningKey;
 import org.openfitnessframework.off.deploy.cli.folder.Report;
 import org.openfitnessframework.off.deploy.cli.stack.Stack;
 import org.openfitnessframework.off.deploy.cli.stack.StackEnvironment;
@@ -19,7 +27,11 @@ import picocli.CommandLine.Option;
     description = {
       "Runs off-deploy check, pulls the images that are missing, runs the OFC's and the OVA's"
           + " migrations, starts the stack and waits until every service is ready, then prints"
-          + " the public URLs. Changes only what changed since the last up.",
+          + " the public URLs. Changes only what changed since the last up; the OFE and its"
+          + " runner are always recreated together.",
+      "The first up that starts the OFE records its issuer and signing key in ofe-issuer.yaml;"
+          + " later runs refuse another issuer or key. Without that record, a signing key of"
+          + " another issuer is moved to secrets/ofe-signing-key.replaced-<time> and replaced.",
       "Exit codes: 0 ready, 1 a migration failed or a service is not ready in time, 2 invalid"
           + " settings or a port in use, 4 Docker or a registry unreachable."
     })
@@ -66,7 +78,9 @@ final class UpCommand extends StackCommand {
       }
       wait = parsed;
     }
-    Report report = new DeploymentFolder(context.tools(), context.random()).check(folder(), false);
+    Report report =
+        new DeploymentFolder(context.tools(), context.random(), context.clock())
+            .check(folder(), false);
     for (Finding finding : report.all()) {
       context.err().println(finding.line() + ".");
     }
@@ -76,6 +90,77 @@ final class UpCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
-    return stack.up(wait);
+    return stack.up(wait, this::recordIssuer);
+  }
+
+  /**
+   * Records the OFE's issuer and its key's kid in the folder before the OFE starts for the first
+   * time (AC-9); a later up leaves the record unchanged. check has compared both with it. Without a
+   * record, a key of another issuer is moved aside and replaced first (EC-6).
+   */
+  @Nullable Finding recordIssuer(StackEnvironment environment) {
+    Path folder = environment.folder();
+    if (IssuerRecord.exists(folder)) {
+      return null;
+    }
+    String issuer = OfeRegistration.issuer(environment.values());
+    if (issuer != null) {
+      List<Finding> findings = new ArrayList<>();
+      String replaced =
+          OfeKeyReplacement.replace(
+              folder,
+              issuer,
+              context.tools(),
+              context.random(),
+              context.clock().instant(),
+              findings);
+      if (!findings.isEmpty()) {
+        return findings.get(0);
+      }
+      if (replaced != null) {
+        context.err().println(replaced);
+        context.err().flush();
+      }
+    }
+    String kid;
+    try {
+      kid = OfeSigningKey.kid(folder.resolve("secrets").resolve(OfeRegistration.SIGNING_KEY));
+    } catch (IOException e) {
+      kid = null;
+    }
+    if (issuer == null || kid == null) {
+      return Finding.error(
+          "ISSUER_KEY_INVALID",
+          "the OFE's issuer and key cannot be recorded, because secrets/"
+              + OfeRegistration.SIGNING_KEY
+              + " or the settings cannot be read. Run off-deploy check and fix what it reports");
+    }
+    try {
+      IssuerRecord.write(
+          folder,
+          issuer,
+          kid,
+          context.clock().instant(),
+          context.tools().owners(),
+          FolderOptions.operator(context.environment()));
+    } catch (IOException e) {
+      return Finding.error(
+          "FOLDER_NOT_WRITABLE",
+          IssuerRecord.FILE
+              + " cannot be written into the deployment folder, so the OFE was not started. Make"
+              + " the folder writable and run off-deploy up again");
+    }
+    context
+        .err()
+        .println(
+            "Recorded the OFE's issuer "
+                + issuer
+                + " and its key "
+                + kid
+                + " in "
+                + IssuerRecord.FILE
+                + "; commit it with the folder's other files.");
+    context.err().flush();
+    return null;
   }
 }

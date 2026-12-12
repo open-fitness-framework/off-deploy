@@ -31,6 +31,9 @@ final class ClientRemoveCommand extends ClientFolderCommand implements Callable<
 
   @Override
   public Integer call() {
+    if (refuseReserved(id)) {
+      return report();
+    }
     return locked(this::remove);
   }
 

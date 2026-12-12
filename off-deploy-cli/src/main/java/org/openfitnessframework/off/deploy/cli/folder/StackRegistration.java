@@ -95,7 +95,7 @@ public final class StackRegistration implements FolderRegistration {
   static final SettingsGroup METRICS_GROUP = new SettingsGroup("Metrics", 45);
 
   private static final Pattern PORT = Pattern.compile("[1-9][0-9]{0,4}");
-  private static final Pattern SIZE = Pattern.compile("([1-9][0-9]*)([MG]?)");
+  private static final Pattern SIZE = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)([MG]?)");
   private static final Pattern EMAIL =
       Pattern.compile("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+");
   private static final long MIN_MEMORY = 64L * 1024 * 1024;
@@ -337,8 +337,11 @@ public final class StackRegistration implements FolderRegistration {
 
   static @Nullable String memoryLimit(String value) {
     java.util.regex.Matcher matcher = SIZE.matcher(value);
-    if (!matcher.matches() || matcher.group(1).length() > 12) {
-      return "be a size in bytes or with M or G, such as 512M";
+    if (!matcher.matches()
+        || matcher.group(1).length() > 12
+        || (matcher.group(1).startsWith("0") && !matcher.group(1).startsWith("0."))
+        || (matcher.group(1).contains(".") && matcher.group(2).isEmpty())) {
+      return "be a size in bytes or with M or G, such as 512M or 2.5G";
     }
     return memoryBytes(value) < MIN_MEMORY ? "be at least 64M" : null;
   }
@@ -349,17 +352,19 @@ public final class StackRegistration implements FolderRegistration {
    * @param value a valid value such as {@code 512M}
    * @return the bytes
    */
-  static long memoryBytes(String value) {
+  public static long memoryBytes(String value) {
     java.util.regex.Matcher matcher = SIZE.matcher(value);
     if (!matcher.matches()) {
       return 0;
     }
-    long number = Long.parseLong(matcher.group(1));
-    return switch (matcher.group(2)) {
-      case "M" -> number * 1024 * 1024;
-      case "G" -> number * 1024 * 1024 * 1024;
-      default -> number;
-    };
+    java.math.BigDecimal number = new java.math.BigDecimal(matcher.group(1));
+    long unit =
+        switch (matcher.group(2)) {
+          case "M" -> 1024L * 1024;
+          case "G" -> 1024L * 1024 * 1024;
+          default -> 1;
+        };
+    return number.multiply(java.math.BigDecimal.valueOf(unit)).longValue();
   }
 
   private static List<Finding> ports(Map<String, String> values) {

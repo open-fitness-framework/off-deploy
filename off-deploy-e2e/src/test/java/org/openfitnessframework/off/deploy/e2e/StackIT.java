@@ -13,8 +13,10 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
@@ -46,6 +48,13 @@ class StackIT {
   private static final String OFC = "https://ofc.localhost:" + HTTPS;
   private static final String OVA = "https://ova.localhost:" + HTTPS;
   private static final String AUTH = "https://auth.localhost:" + HTTPS;
+  private static final String OFE = "https://ofe.localhost:" + HTTPS;
+
+  /** The ids of the definitions the OFE 0.3.0 ships and publishes to the OFC at every start. */
+  private static final List<String> OFE_DEFINITIONS =
+      List.of(
+          "https://open-fitness-framework.org/defs/attribute-completeness/1.0",
+          "https://open-fitness-framework.org/defs/schema-conformity/1.0");
 
   /** A recognisable test value for the MinIO of this test, not a secret. */
   private static final String MINIO_PASSWORD = "test-only-minio-password";
@@ -58,6 +67,7 @@ class StackIT {
   private static String image = "";
   private static String publisherSecret = "";
   private static String evaluatorSecret = "";
+  private static String submitterSecret = "";
   private static String definitionLocation = "";
   private static byte[] definitionBody = new byte[0];
 
@@ -158,7 +168,7 @@ class StackIT {
                 "%{http_code}",
                 "--request",
                 method));
-    for (String host : List.of("ofc", "ova", "auth")) {
+    for (String host : List.of("ofe", "ofc", "ova", "auth")) {
       for (int port : List.of(HTTP, HTTPS)) {
         command.add("--resolve");
         command.add(host + ".localhost:" + port + ":127.0.0.1");
@@ -230,6 +240,22 @@ class StackIT {
         text.replaceAll("(?m)^" + name + "=.*$", java.util.regex.Matcher.quoteReplacement(line));
     Files.writeString(
         env, replaced.equals(text) && !text.contains(line) ? text + line + "\n" : replaced);
+  }
+
+  /** The OFE's entry of {@code status --json}; the command exits 0. */
+  private static JsonNode ofeStatus() throws Exception {
+    Result status = offDeploy("status", "--json");
+    assertThat(status.code()).as(status.toString()).isZero();
+    for (JsonNode service : JSON.readTree(status.out()).path("services")) {
+      if (service.path("service").asString().equals("ofe")) {
+        return service;
+      }
+    }
+    throw new AssertionError("no ofe in " + status.out());
+  }
+
+  private static String record() throws IOException {
+    return Files.readString(FOLDER.resolve("ofe-issuer.yaml"));
   }
 
   private static String sha256(byte[] bytes) throws Exception {
@@ -304,6 +330,12 @@ class StackIT {
     setEnv("HTTPS_PORT", Integer.toString(HTTPS));
     setEnv("OPERATOR_NAME", "E2E Operator");
 
+    // PROJ-7 EC-6: the key setup made for port 443 names another issuer; without a record, check
+    // only warns, and up moves it aside and generates one for the new port (no manual deletion)
+    Result mismatch = offDeploy("check");
+    assertThat(mismatch.code()).as(mismatch.toString()).isZero();
+    assertThat(mismatch.err()).contains("WARNING ISSUER_KEY_MISMATCH");
+
     Result publisher =
         offDeploy(
             "client", "add", "publisher", "--roles", "ofc:publish", "--label", "E2E", "--json");
@@ -312,6 +344,9 @@ class StackIT {
     Result evaluator = offDeploy("client", "add", "evaluator", "--roles", "ova:evaluate", "--json");
     assertThat(evaluator.code()).as(evaluator.toString()).isZero();
     evaluatorSecret = JSON.readTree(evaluator.out()).path("clientSecret").asString();
+    Result submitter = offDeploy("client", "add", "submitter", "--roles", "ofe:submit", "--json");
+    assertThat(submitter.code()).as(submitter.toString()).isZero();
+    submitterSecret = JSON.readTree(submitter.out()).path("clientSecret").asString();
 
     // AC-27: the pinned images are on the host first, then up is timed from start to exit
     Result config = offDeploy("config");
@@ -329,6 +364,11 @@ class StackIT {
     Duration took = Duration.ofNanos(System.nanoTime() - start);
 
     assertThat(up.code()).as(up.toString()).isZero();
+    assertThat(up.err())
+        .contains(
+            "Replaced the OFE's signing key",
+            "the settings give https://ofe.localhost:" + HTTPS + "/",
+            "secrets/ofe-signing-key.replaced-");
     System.out.println("AC-27: off-deploy up took " + took.toMillis() + " ms");
     assertThat(took).isLessThanOrEqualTo(Duration.ofMinutes(5));
     assertThat(up.out())
@@ -336,7 +376,15 @@ class StackIT {
             "The stack is ready.",
             "https://ofc.localhost:18443/",
             "https://ova.localhost:18443/",
-            "https://auth.localhost:18443/token");
+            "https://auth.localhost:18443/token",
+            "Engine         https://ofe.localhost:18443/",
+            "job API not available in local mode yet: the OFE cannot verify the token server's"
+                + " keys");
+
+    // PROJ-7 AC-9: the issuer and kid are recorded in the folder before the OFE's first start
+    assertThat(up.err()).contains("Recorded the OFE's issuer");
+    String record = Files.readString(FOLDER.resolve("ofe-issuer.yaml"));
+    assertThat(record).contains("issuer: \"" + OFE + "/\"", "kid: \"" + OFE + "/#key-");
 
     // AC-3
     Result ca = offDeploy("ca");
@@ -358,9 +406,28 @@ class StackIT {
     assertThat(jwks.status()).isEqualTo(200);
     assertThat(JSON.readTree(jwks.body()).path("keys").size()).isEqualTo(1);
 
-    for (String base : List.of(OFC, OVA, AUTH)) {
+    for (String base : List.of(OFE, OFC, OVA, AUTH)) {
       assertThat(curl("GET", base + "/health", null).status()).as(base).isEqualTo(404);
+      assertThat(curl("GET", base + "/metrics", null).status()).as(base).isEqualTo(404);
     }
+
+    // PROJ-7 AC-2: the OFE's issuer JWKS holds the public part of secrets/ofe-signing-key
+    assertThat(curl("GET", OFE + "/livez", null).status()).isEqualTo(200);
+    assertThat(curl("GET", OFE + "/openapi.json", null).status()).isEqualTo(200);
+    JsonNode key = JSON.readTree(readAsRoot(FOLDER, "secrets/ofe-signing-key"));
+    Http issuerKeys = curl("GET", OFE + "/.well-known/jwks.json", null);
+    assertThat(issuerKeys.status()).isEqualTo(200);
+    JsonNode published = null;
+    for (JsonNode candidate : JSON.readTree(issuerKeys.body()).path("keys")) {
+      if (candidate.path("kid").asString().equals(key.path("kid").asString())) {
+        published = candidate;
+      }
+    }
+    assertThat(published).as("the signing key's kid in the OFE's JWKS").isNotNull();
+    JsonNode found = java.util.Objects.requireNonNull(published);
+    assertThat(found.path("x").asString()).isEqualTo(key.path("x").asString());
+    assertThat(found.path("y").asString()).isEqualTo(key.path("y").asString());
+    assertThat(found.has("d")).isFalse();
     Http redirect = curl("GET", "http://ofc.localhost:" + HTTP + "/x?a=1", null);
     assertThat(redirect.status()).isEqualTo(308);
     assertThat(redirect.header("Location")).isEqualTo(OFC + "/x?a=1");
@@ -386,6 +453,41 @@ class StackIT {
     assertThat(kept.header("X-Request-Id")).isEqualTo("e2e-req.1");
     Http replaced = curl("GET", OVA + "/livez", null, "X-Request-Id: not valid!");
     assertThat(replaced.header("X-Request-Id")).isNotBlank().isNotEqualTo("not valid!");
+  }
+
+  /** Reads a file of a folder or volume as root (secrets belong to 10001 with mode 0600). */
+  private static String readAsRoot(Path folder, String relative) throws Exception {
+    Result cat =
+        docker(
+            "run",
+            "--rm",
+            "--user",
+            "0:0",
+            "--entrypoint",
+            "cat",
+            "--mount",
+            "type=bind,source=" + folder + ",target=/f,readonly",
+            image,
+            "/f/" + relative);
+    assertThat(cat.code()).as("cat " + relative + " exit " + cat.code()).isZero();
+    return cat.out();
+  }
+
+  private static Result inVolume(String volume, String... command) throws Exception {
+    List<String> arguments =
+        new ArrayList<>(
+            List.of(
+                "run",
+                "--rm",
+                "--user",
+                "0:0",
+                "--entrypoint",
+                command[0],
+                "--mount",
+                "type=volume,source=" + STACK + "_" + volume + ",target=/v,readonly",
+                image));
+    arguments.addAll(List.of(command).subList(1, command.length));
+    return docker(arguments.toArray(String[]::new));
   }
 
   // AC-8, AC-9, AC-12
@@ -465,7 +567,7 @@ class StackIT {
     Result status = offDeploy("status", "--json");
     assertThat(status.code()).as(status.toString()).isZero();
     JsonNode document = JSON.readTree(status.out());
-    assertThat(document.path("services").size()).isEqualTo(3);
+    assertThat(document.path("services").size()).isEqualTo(4);
     for (JsonNode service : document.path("services")) {
       assertThat(service.path("reachable").asBoolean()).as(service.toString()).isTrue();
       if (service.path("service").asString().equals("token-server")) {
@@ -476,7 +578,7 @@ class StackIT {
     }
     Result table = offDeploy("status");
     assertThat(table.code()).isZero();
-    assertThat(table.out()).contains("SERVICE", "ofc", "ova", "token-server");
+    assertThat(table.out()).contains("SERVICE", "ofe", "ofc", "ova", "token-server");
 
     Result logs = offDeploy("logs", "ofc", "--tail", "5");
     assertThat(logs.code()).as(logs.toString()).isZero();
@@ -514,6 +616,166 @@ class StackIT {
     assertThat(other.code()).as(other.toString()).isNotZero();
   }
 
+  // PROJ-7 AC-5: the OFE's own 503 for a valid token, passed through unchanged
+
+  @Test
+  @Order(4)
+  void aJobIsRefusedByTheOfeUntilItCanVerifyTheGatewayKeys() throws Exception {
+    String token = token("submitter", submitterSecret, "ofe");
+    Path body = WORK.resolve("job.json");
+    Files.writeString(body, "{}");
+    Http job =
+        curl(
+            "POST",
+            OFE + "/v1/jobs",
+            body,
+            "Content-Type: application/json",
+            "Authorization: Bearer " + token);
+    Files.delete(body);
+    assertThat(job.status()).as(job.text()).isEqualTo(503);
+    assertThat(job.text()).contains("GATEWAY_JWKS_UNAVAILABLE");
+  }
+
+  // PROJ-7 AC-6: the runner's hardening as Docker runs it
+
+  @Test
+  @Order(4)
+  void theRunnerIsHardenedAndSharesOnlyTheJobVolume() throws Exception {
+    assertThat(inspect("runner", "{{.Image}}")).isEqualTo(inspect("ofe", "{{.Image}}"));
+    assertThat(inspect("runner", "{{.Config.User}}")).isEqualTo("10002:10001");
+    assertThat(inspect("runner", "{{json .Config.Cmd}}")).isEqualTo("[\"ofe\",\"runner\"]");
+    assertThat(inspect("runner", "{{.HostConfig.NetworkMode}}")).isEqualTo("none");
+    assertThat(inspect("runner", "{{.HostConfig.ReadonlyRootfs}}")).isEqualTo("true");
+    assertThat(inspect("runner", "{{json .HostConfig.CapDrop}}")).isEqualTo("[\"ALL\"]");
+    assertThat(inspect("runner", "{{json .HostConfig.SecurityOpt}}"))
+        .contains("no-new-privileges:true");
+    assertThat(inspect("runner", "{{json .HostConfig.Tmpfs}}")).isIn("null", "{}");
+    // the image's own ENV defaults (e.g. OFE_DATA_DIR) are not settings of the bundle;
+    // beyond them, the bundle sets only the two settings the OFE permits for the runner
+    Result image =
+        docker(
+            "image",
+            "inspect",
+            "--format",
+            "{{json .Config.Env}}",
+            inspect("runner", "{{.Image}}"));
+    assertThat(image.code()).as(image.toString()).isZero();
+    Set<String> defaults = new HashSet<>();
+    for (JsonNode variable : JSON.readTree(image.out().strip())) {
+      defaults.add(variable.asString());
+    }
+    List<String> names = new ArrayList<>();
+    List<String> beyondImage = new ArrayList<>();
+    for (JsonNode variable : JSON.readTree(inspect("runner", "{{json .Config.Env}}"))) {
+      String entry = variable.asString();
+      String name = entry.split("=", 2)[0];
+      if (name.startsWith("OFE_")) {
+        names.add(name);
+        if (!defaults.contains(entry)) {
+          beyondImage.add(name);
+        }
+      }
+    }
+    assertThat(names).contains("OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP");
+    assertThat(beyondImage).isSubsetOf("OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP");
+    for (String service : List.of("runner", "ofe")) {
+      JsonNode jobs = null;
+      for (JsonNode mount : JSON.readTree(inspect(service, "{{json .Mounts}}"))) {
+        if (mount.path("Name").asString().equals(STACK + "_ofe-jobs")) {
+          jobs = mount;
+        }
+        if (service.equals("runner")) {
+          assertThat(mount.path("Destination").asString()).doesNotStartWith("/run/secrets");
+        }
+      }
+      assertThat(jobs).as(service).isNotNull();
+      assertThat(java.util.Objects.requireNonNull(jobs).path("RW").asBoolean())
+          .as(service)
+          .isTrue();
+    }
+    assertThat(inspect("runner", "{{len .Mounts}}")).isEqualTo("1");
+  }
+
+  // PROJ-7 AC-13, AC-15, AC-18
+
+  @Test
+  @Order(4)
+  void theOfePublishesToTheOfcWithTheRefreshedToken() throws Exception {
+    Result stat = inVolume("ofe-ofc-token", "stat", "-c", "%a %u:%g", "/v/token");
+    assertThat(stat.code()).as(stat.toString()).isZero();
+    assertThat(stat.out().strip()).isEqualTo("600 10001:10001");
+    Result read = inVolume("ofe-ofc-token", "cat", "/v/token");
+    assertThat(read.code()).isZero();
+    String token = read.out().strip();
+    Http publisher = curl("GET", OFC + "/v1/publisher", null, "Authorization: Bearer " + token);
+    assertThat(publisher.status()).isEqualTo(200);
+    JsonNode identity = JSON.readTree(publisher.body());
+    assertThat(identity.path("publisher").asBoolean()).isTrue();
+    assertThat(identity.path("sub").asString()).isEqualTo("local");
+
+    // only ofe and token-refresh mount the token
+    Result users =
+        docker(
+            "ps",
+            "--all",
+            "--filter",
+            "label=com.docker.compose.project=" + STACK,
+            "--filter",
+            "volume=" + STACK + "_ofe-ofc-token",
+            "--format",
+            "{{.Label \"com.docker.compose.service\"}}");
+    assertThat(users.out().strip().lines().sorted().toList())
+        .containsExactly("ofe", "token-refresh");
+
+    // the OFE's artifact set reaches the OFC in the background after its start
+    JsonNode ofe = ofeStatus();
+    for (int attempt = 0;
+        attempt < 60
+            && !ofe.path("checks")
+                .path("ofc")
+                .path("artifacts")
+                .path("status")
+                .asString()
+                .equals("published");
+        attempt++) {
+      Thread.sleep(2000);
+      ofe = ofeStatus();
+    }
+    JsonNode checks = ofe.path("checks");
+    assertThat(checks.path("ofc").path("status").asString()).as(ofe.toString()).isEqualTo("up");
+    assertThat(checks.path("ofc").path("artifacts").path("status").asString())
+        .as(ofe.toString())
+        .isEqualTo("published");
+    for (String component : List.of("signing-key", "storage", "runner")) {
+      assertThat(checks.path(component).path("status").asString())
+          .as(component + " " + ofe)
+          .isEqualTo("up");
+    }
+    assertThat(checks.path("gateway-jwks").path("status").asString()).isEqualTo("down");
+    assertThat(ofe.path("status").asString()).isEqualTo("degraded");
+    for (String id : OFE_DEFINITIONS) {
+      Http listed =
+          curl(
+              "GET",
+              OFC + "/v1/artifacts?id=" + java.net.URLEncoder.encode(id, StandardCharsets.UTF_8),
+              null);
+      assertThat(listed.status()).as(id + " " + listed.text()).isEqualTo(200);
+      assertThat(listed.text()).as(id).contains("sha256");
+    }
+    Result table = offDeploy("status");
+    assertThat(table.code()).isZero();
+    assertThat(table.out()).contains("gateway-jwks", "signing-key", "storage", "runner");
+
+    // no token and no client secret in any log
+    String secret = readAsRoot(FOLDER, "secrets/ofe-client-secret").strip();
+    Result logs = offDeploy("logs");
+    assertThat(logs.code()).isZero();
+    assertThat(logs.out() + logs.err())
+        .contains("token_refreshed")
+        .doesNotContain(token)
+        .doesNotContain(secret);
+  }
+
   // AC-5, AC-15, AC-20
 
   @Test
@@ -524,12 +786,30 @@ class StackIT {
     assertThat(again.code()).as(again.toString()).isZero();
     assertThat(inspect("ofc", "{{.State.StartedAt}}")).isEqualTo(started);
 
+    // PROJ-7 AC-7: a change of the runner recreates the OFE as well, ready before up exits
+    String ofeStarted = inspect("ofe", "{{.State.StartedAt}}");
+    String runnerStarted = inspect("runner", "{{.State.StartedAt}}");
+    assertThat(offDeploy("up").code()).isZero();
+    assertThat(inspect("ofe", "{{.State.StartedAt}}")).isEqualTo(ofeStarted);
+    setEnv("RUNNER_CPUS", "1.5");
+    Result changed = offDeploy("up");
+    assertThat(changed.code()).as(changed.toString()).isZero();
+    assertThat(inspect("runner", "{{.State.StartedAt}}")).isNotEqualTo(runnerStarted);
+    assertThat(inspect("ofe", "{{.State.StartedAt}}")).isNotEqualTo(ofeStarted);
+    assertThat(curl("GET", OFE + "/livez", null).status()).isEqualTo(200);
+    assertThat(record()).contains("issuer: \"" + OFE + "/\"");
+
     Result down = offDeploy("down");
     assertThat(down.code()).as(down.toString()).isZero();
     assertThat(containerOf("ofc")).isEmpty();
     Result volumes =
         docker("volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=" + STACK);
-    assertThat(volumes.out()).contains(STACK + "_postgres-data", STACK + "_ofc-blobs");
+    assertThat(volumes.out())
+        .contains(
+            STACK + "_postgres-data",
+            STACK + "_ofc-blobs",
+            STACK + "_ofe-data",
+            STACK + "_ofe-keys");
 
     Result up = offDeploy("up");
     assertThat(up.code()).as(up.toString()).isZero();
@@ -547,7 +827,7 @@ class StackIT {
     Result up = offDeploy("up");
     assertThat(up.code()).as(up.toString()).isZero();
 
-    for (String service : List.of("ofc", "ova", "token-server")) {
+    for (String service : List.of("ofe", "ofc", "ova", "token-server")) {
       Result metrics =
           docker(
               "run",
@@ -567,6 +847,8 @@ class StackIT {
     }
     String ports = inspect("ofc", "{{json .NetworkSettings.Ports}}");
     assertThat(ports).doesNotContain("HostPort");
+    assertThat(inspect("ofe", "{{json .NetworkSettings.Ports}}")).doesNotContain("HostPort");
+    assertThat(inspect("runner", "{{.HostConfig.NetworkMode}}")).isEqualTo("none");
 
     setEnv("METRICS", "off");
     assertThat(offDeploy("up").code()).isZero();

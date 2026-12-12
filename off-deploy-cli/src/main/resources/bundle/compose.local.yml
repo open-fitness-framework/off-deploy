@@ -1,0 +1,9 @@
+# Added by the CLI in local mode (MODE=local): the OFE trusts the proxy's internal CA for the OFC,
+# through the root certificate ca-export copies into the volume caddy-ca (never the CA's key). In
+# domain mode OFE_OFC_CA_FILE is not set at all: the OFC has a public certificate.
+services:
+  ofe:
+    environment:
+      OFE_OFC_CA_FILE: /run/caddy-ca/root.crt
+    volumes:
+      - caddy-ca:/run/caddy-ca:ro
