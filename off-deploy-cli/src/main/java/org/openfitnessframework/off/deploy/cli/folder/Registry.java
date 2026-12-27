@@ -19,6 +19,8 @@ public final class Registry {
   private final List<SettingsRule> rules;
   private final List<FolderCheck> folderChecks;
   private final List<SetupStep> setupSteps;
+  private final Map<String, String> files;
+  private final List<String> ignored;
 
   private Registry(List<FolderRegistration> registrations) {
     List<Setting> allSettings = new ArrayList<>();
@@ -26,12 +28,16 @@ public final class Registry {
     List<SettingsRule> allRules = new ArrayList<>();
     List<FolderCheck> allChecks = new ArrayList<>();
     List<SetupStep> allSteps = new ArrayList<>();
+    Map<String, String> allFiles = new LinkedHashMap<>();
+    List<String> allIgnored = new ArrayList<>();
     for (FolderRegistration registration : registrations) {
       allSettings.addAll(registration.settings());
       allSecrets.addAll(registration.secrets());
       allRules.addAll(registration.rules());
       allChecks.addAll(registration.folderChecks());
       allSteps.addAll(registration.setupSteps());
+      allFiles.putAll(registration.files());
+      allIgnored.addAll(registration.ignored());
     }
     allSettings.sort(Comparator.comparingInt(s -> s.group().order()));
     Map<String, Setting> names = new LinkedHashMap<>();
@@ -52,6 +58,8 @@ public final class Registry {
     this.rules = List.copyOf(allRules);
     this.folderChecks = List.copyOf(allChecks);
     this.setupSteps = List.copyOf(allSteps);
+    this.files = java.util.Collections.unmodifiableMap(allFiles);
+    this.ignored = List.copyOf(allIgnored);
   }
 
   /**
@@ -121,6 +129,24 @@ public final class Registry {
    */
   public List<FolderCheck> folderChecks() {
     return folderChecks;
+  }
+
+  /**
+   * The operator's files {@code setup} creates when they are missing.
+   *
+   * @return the content by file name
+   */
+  public Map<String, String> files() {
+    return files;
+  }
+
+  /**
+   * The folders besides {@code secrets/} that never go into git.
+   *
+   * @return entries for {@code .gitignore}
+   */
+  public List<String> ignored() {
+    return ignored;
   }
 
   /**

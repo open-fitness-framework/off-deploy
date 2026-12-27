@@ -1,0 +1,24 @@
+# Added by the CLI when an installed check pack has a plug-in JAR (PROJ-9). ofe and runner see the
+# same JARs read-only and accept exactly those whose SHA-256 is listed. Without any JAR neither
+# setting is there, because the OFE refuses an empty allowlist.
+x-plugin-settings: &plugin-settings
+  OFE_PLUGIN_DIR: /opt/off-deploy/packs/plugins
+  OFE_PLUGIN_ALLOWLIST: ${OFF_DEPLOY_PLUGIN_ALLOWLIST:?the CLI passes the digests of the packs' JARs}
+
+x-plugin-directory: &plugin-directory
+  type: bind
+  source: ./packs/sets/${OFF_DEPLOY_PACK_SET:?the CLI passes the set of packs}/plugins
+  target: /opt/off-deploy/packs/plugins
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  ofe:
+    environment: *plugin-settings
+    volumes:
+      - *plugin-directory
+  runner:
+    environment: *plugin-settings
+    volumes:
+      - *plugin-directory

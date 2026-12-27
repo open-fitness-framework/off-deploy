@@ -1,0 +1,22 @@
+# Added by the CLI when an installed check pack has an artifacts archive (PROJ-9). ofe and runner
+# see the same artifact directories read-only, one per pack.
+x-artifact-settings: &artifact-settings
+  OFE_ARTIFACT_DIRS: ${OFF_DEPLOY_ARTIFACT_DIRS:?the CLI passes the packs' artifact directories}
+
+x-artifact-directory: &artifact-directory
+  type: bind
+  source: ./packs/sets/${OFF_DEPLOY_PACK_SET:?the CLI passes the set of packs}/artifacts
+  target: /opt/off-deploy/packs/artifacts
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  ofe:
+    environment: *artifact-settings
+    volumes:
+      - *artifact-directory
+  runner:
+    environment: *artifact-settings
+    volumes:
+      - *artifact-directory

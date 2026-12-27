@@ -54,6 +54,22 @@ public record StackEnvironment(
   /** The bundle file for {@code METRICS=on}. */
   public static final String METRICS = "compose.metrics.yml";
 
+  /** The bundle file for a stack with check packs: the label that recreates their services. */
+  public static final String PACKS = "compose.packs.yml";
+
+  /** The bundle file for check packs with plug-in JARs. */
+  public static final String PLUGINS = "compose.plugins.yml";
+
+  /** The bundle file for check packs with artifacts. */
+  public static final String ARTIFACTS = "compose.artifacts.yml";
+
+  /** The bundle file for check packs with definitions. */
+  public static final String DEFINITIONS = "compose.definitions.yml";
+
+  /** Every bundle file. */
+  static final List<String> BUNDLE =
+      List.of(BASE, LOCAL, S3, METRICS, PACKS, PLUGINS, ARTIFACTS, DEFINITIONS);
+
   /** The file the CLI writes the set operator details to, in its working folder. */
   public static final String OPERATOR_ENV = "ofc-operator.env";
 
@@ -159,10 +175,28 @@ public record StackEnvironment(
   }
 
   /**
-   * Which file a secret is now, without its content: inode and modification time. A secret replaced
-   * by {@code secret set} gets another one.
+   * The environment with more bundle files and variables.
+   *
+   * @param moreFiles the bundle files, added after the others
+   * @param moreVariables the variables they use
+   * @return the new environment
    */
-  static String revision(Path file) {
+  public StackEnvironment with(List<String> moreFiles, Map<String, String> moreVariables) {
+    List<String> allFiles = new ArrayList<>(files);
+    allFiles.addAll(moreFiles);
+    Map<String, String> allVariables = new LinkedHashMap<>(variables);
+    allVariables.putAll(moreVariables);
+    return new StackEnvironment(project, folder, values, hosts, allVariables, allFiles);
+  }
+
+  /**
+   * Which file or directory this is now, without its content: inode and modification time. A secret
+   * replaced by {@code secret set} gets another one.
+   *
+   * @param file the file or directory
+   * @return the revision, or an empty text if there is none
+   */
+  public static String revision(Path file) {
     try {
       BasicFileAttributes attributes =
           Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);

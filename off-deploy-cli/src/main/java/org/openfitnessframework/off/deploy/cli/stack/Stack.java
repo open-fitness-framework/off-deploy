@@ -58,6 +58,17 @@ public final class Stack {
     @Nullable Finding run(StackEnvironment environment);
   }
 
+  /** Finishes a start; returns an error or null. */
+  @FunctionalInterface
+  public interface AfterReady {
+    /**
+     * Runs when every service is ready.
+     *
+     * @return the error {@code up} ends with, or null
+     */
+    @Nullable Finding run();
+  }
+
   /** Where the proxy keeps its internal CA's root certificate. */
   static final String ROOT_CERTIFICATE = "/data/caddy/pki/authorities/local/root.crt";
 
@@ -68,6 +79,10 @@ public final class Stack {
   private static final Duration HEALTH = Duration.ofSeconds(8);
   private static final long POLL_MILLIS = 2000;
   private static final int LOG_LINES = 20;
+  private static final java.util.regex.Pattern ERROR_CODE =
+      java.util.regex.Pattern.compile("\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b");
+  private static final java.util.regex.Pattern SETTING_NAME =
+      java.util.regex.Pattern.compile("(?:OFE|OFC|OVA|JAVA|HEALTH_TOKEN)_");
 
   private StackEnvironment environment;
   private final StackTools tools;
@@ -122,12 +137,7 @@ public final class Stack {
    * @throws IOException if they cannot be written
    */
   public static void writeBundle(StackEnvironment environment, Path workDir) throws IOException {
-    for (String file :
-        List.of(
-            StackEnvironment.BASE,
-            StackEnvironment.LOCAL,
-            StackEnvironment.S3,
-            StackEnvironment.METRICS)) {
+    for (String file : StackEnvironment.BUNDLE) {
       try (InputStream in = Stack.class.getResourceAsStream("/bundle/" + file)) {
         if (in == null) {
           throw new IOException("the bundle file " + file + " is missing from the release");
@@ -224,6 +234,20 @@ public final class Stack {
    * @return the exit code
    */
   public int up(Duration timeout, BeforeStart beforeStart) {
+    return up(timeout, beforeStart, () -> null, "");
+  }
+
+  /**
+   * Pulls, migrates, starts, waits for readiness and finishes. {@code check} has run before.
+   *
+   * @param timeout how long to wait for readiness
+   * @param beforeStart runs right before the services start (e.g. records the OFE's issuer)
+   * @param afterReady runs when every service is ready (e.g. publishes check packs)
+   * @param change what this start applies besides the settings, for the message when a service does
+   *     not become ready; empty for nothing
+   * @return the exit code
+   */
+  public int up(Duration timeout, BeforeStart beforeStart, AfterReady afterReady, String change) {
     Instant start = clock.instant();
     Finding ports = portsInUse();
     if (ports != null) {
@@ -264,14 +288,21 @@ public final class Stack {
     }
     err.println("Starting the stack…");
     err.flush();
-    ProcessRunner.Result started = run(LONG, "up", "--detach", "--remove-orphans");
-    if (started.exitCode() != 0) {
+    // Compose waits here for the services others depend on, without an end while one restarts
+    ProcessRunner.Result started =
+        run(
+            change.isEmpty() ? LONG : atLeastAMinute(timeout),
+            "up",
+            "--detach",
+            "--remove-orphans");
+    if (started.exitCode() != 0 && !(started.exitCode() == -1 && !change.isEmpty())) {
       err.println(lastLines(started.err() + "\n" + started.out(), LOG_LINES));
       return fail(
           notReady(
               "STACK_NOT_STARTED",
-              "docker compose up failed (the lines above). Fix the cause and run off-deploy up"
-                  + " again"));
+              "docker compose up failed (the lines above). "
+                  + (change.isEmpty() ? "" : change + ". ")
+                  + "Fix the cause and run off-deploy up again"));
     }
     Finding joined = joinNetwork();
     if (joined != null) {
@@ -288,6 +319,7 @@ public final class Stack {
                     + (waiting.size() == 1 ? " is" : " are")
                     + " not ready after "
                     + describe(timeout)
+                    + (change.isEmpty() ? "" : lastCodes(waiting) + ". " + change)
                     + ". See off-deploy status and off-deploy logs <service>"));
       }
       try {
@@ -297,6 +329,10 @@ public final class Stack {
         return fail(notReady("NOT_READY", "interrupted while waiting for the stack"));
       }
       waiting = notReady();
+    }
+    Finding unfinished = afterReady.run();
+    if (unfinished != null) {
+      return fail(unfinished);
     }
     out.println("The stack is ready.");
     out.println(String.format("%-14s %s", "Engine", environment.url("ofe")));
@@ -455,8 +491,162 @@ public final class Stack {
     return null;
   }
 
+  private static Duration atLeastAMinute(Duration timeout) {
+    return timeout.compareTo(Duration.ofMinutes(1)) < 0 ? Duration.ofMinutes(1) : timeout;
+  }
+
+  // check packs
+
+  /**
+   * Uses another environment from now on (e.g. with the bundle files of check packs).
+   *
+   * @param changed the environment
+   */
+  public void use(StackEnvironment changed) {
+    this.environment = changed;
+  }
+
+  /**
+   * Whether the stack runs: a container of a service that uses check packs is up or restarting.
+   *
+   * @return true or false; null if Docker does not say
+   */
+  public @Nullable Boolean running() {
+    Map<String, ServiceState> states = states(run(SHORT, "ps", "--all", "--format", "json"));
+    if (states == null) {
+      return null;
+    }
+    return List.of("ofe", "runner", "ova", "ofc").stream()
+        .map(states::get)
+        .anyMatch(s -> s != null && (s.running() || s.state().equals("restarting")));
+  }
+
+  /**
+   * A service that did not become ready.
+   *
+   * @param service the service
+   * @param reason why, with its last error code if its log has one
+   */
+  public record Failure(String service, String reason) {}
+
+  /**
+   * Restarts the OFE, its runner and the OVA with the environment in use and waits until all three
+   * are ready. The OFE is stopped first and started last, so it never works with a runner that has
+   * other packs.
+   *
+   * @param timeout how long to wait
+   * @return the service that failed, or null
+   */
+  public @Nullable Failure restartForPacks(Duration timeout) {
+    Instant deadline = clock.instant().plus(timeout);
+    if (ofeRevision() != null) {
+      return new Failure("ofe", "its configuration cannot be generated");
+    }
+    ProcessRunner.Result stopped = run(Duration.ofMinutes(3), "stop", "ofe");
+    if (stopped.exitCode() != 0) {
+      return new Failure("ofe", "it cannot be stopped (" + firstLine(stopped.err()) + ")");
+    }
+    Failure failure = start(List.of("runner", "ova"), deadline, timeout);
+    return failure != null ? failure : start(List.of("ofe"), deadline, timeout);
+  }
+
+  /** Starts services without the ones they depend on and waits for them. */
+  private @Nullable Failure start(List<String> services, Instant deadline, Duration timeout) {
+    List<String> arguments = new ArrayList<>(List.of("up", "--detach", "--no-deps"));
+    arguments.addAll(services);
+    ProcessRunner.Result started = run(LONG, arguments.toArray(String[]::new));
+    if (started.exitCode() != 0) {
+      return new Failure(
+          services.get(0), "docker compose up failed (" + firstLine(started.err()) + ")");
+    }
+    while (true) {
+      Map<String, ServiceState> states = states();
+      List<String> waiting = new ArrayList<>();
+      for (String service : services) {
+        ServiceState state = states.get(service);
+        if (state != null && state.failed()) {
+          return new Failure(
+              service, "it stopped with exit code " + state.exitCode() + code(service));
+        }
+        if (!ready(service, state)) {
+          waiting.add(service);
+        }
+      }
+      if (waiting.isEmpty()) {
+        return null;
+      }
+      if (!clock.instant().isBefore(deadline)) {
+        return new Failure(
+            waiting.get(0), "it is not ready after " + describe(timeout) + code(waiting.get(0)));
+      }
+      try {
+        tools.sleeper().sleep(POLL_MILLIS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return new Failure(waiting.get(0), "the command was interrupted");
+      }
+    }
+  }
+
+  private boolean ready(String service, @Nullable ServiceState state) {
+    if (state == null || !state.healthy()) {
+      return false;
+    }
+    return CONTAINERS.contains(service) || answersReady(service);
+  }
+
+  private String lastCodes(List<String> services) {
+    List<String> codes = new ArrayList<>();
+    for (String service : services) {
+      String code = lastErrorCode(service);
+      if (code != null) {
+        codes.add(service + ": " + code);
+      }
+    }
+    return codes.isEmpty() ? "" : " (last error codes: " + String.join(", ", codes) + ")";
+  }
+
+  private String code(String service) {
+    String code = lastErrorCode(service);
+    return code == null ? "" : ", last error code " + code;
+  }
+
+  /** The last error code in a service's log; only the code, never the line. */
+  private @Nullable String lastErrorCode(String service) {
+    ProcessRunner.Result logs =
+        run(SHORT, "logs", "--no-color", "--no-log-prefix", "--tail", "100", service);
+    return logs.exitCode() == 0 ? errorCode(logs.out() + "\n" + logs.err()) : null;
+  }
+
+  static @Nullable String errorCode(String log) {
+    String last = null;
+    for (String line : log.split("\n", -1)) {
+      java.util.regex.Matcher matcher = ERROR_CODE.matcher(line);
+      while (matcher.find()) {
+        if (!SETTING_NAME.matcher(matcher.group()).lookingAt()) {
+          last = matcher.group();
+        }
+      }
+    }
+    return last;
+  }
+
+  /**
+   * The state of the OFE's own artifacts at the OFC, which it publishes after every start.
+   *
+   * @return {@code pending}, {@code published} or {@code failed}, or an empty text if unknown
+   */
+  public String ofeArtifacts() {
+    return health("ofe", OfeRegistration.HEALTH_TOKEN)
+        .checks()
+        .path("ofc")
+        .path("artifacts")
+        .path("status")
+        .asString("");
+  }
+
   /** Joins this command's container to the stack's private network. */
-  private @Nullable Finding joinNetwork() {
+  public @Nullable Finding joinNetwork() {
     String self = tools.hostname();
     if (self == null || self.isBlank()) {
       return Finding.unreachable(
@@ -484,16 +674,25 @@ public final class Stack {
       return state.equals("running");
     }
 
+    /** Stopped by itself; Docker restarts it, which does not help if it fails again. */
+    boolean failed() {
+      return state.equals("restarting") || state.equals("exited") || state.equals("dead");
+    }
+
     boolean healthy() {
       return running() && (health.isEmpty() || health.equals("healthy"));
     }
   }
 
   Map<String, ServiceState> states() {
-    ProcessRunner.Result listed = run(SHORT, "ps", "--all", "--format", "json");
+    Map<String, ServiceState> states = states(run(SHORT, "ps", "--all", "--format", "json"));
+    return states == null ? Map.of() : states;
+  }
+
+  private static @Nullable Map<String, ServiceState> states(ProcessRunner.Result listed) {
     Map<String, ServiceState> states = new LinkedHashMap<>();
     if (listed.exitCode() != 0) {
-      return states;
+      return null;
     }
     String text = listed.out().strip();
     List<JsonNode> entries = new ArrayList<>();
@@ -531,17 +730,23 @@ public final class Stack {
       }
     }
     for (String service : SERVICES.keySet()) {
-      try {
-        ServiceProbe.Response response =
-            tools.probe().get(URI.create("http://" + service + ":8080/readyz"), null, PROBE);
-        if (response.status() != 200) {
-          waiting.add(service);
-        }
-      } catch (IOException e) {
+      if (!answersReady(service)) {
         waiting.add(service);
       }
     }
     return waiting;
+  }
+
+  private boolean answersReady(String service) {
+    try {
+      return tools
+              .probe()
+              .get(URI.create("http://" + service + ":8080/readyz"), null, PROBE)
+              .status()
+          == 200;
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   // down, logs, config, ca

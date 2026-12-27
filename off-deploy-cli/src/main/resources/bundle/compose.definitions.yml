@@ -1,0 +1,13 @@
+# Added by the CLI when check packs brought definitions (PROJ-9): those of the installed packs and
+# those kept from removed or replaced ones, so that the OVA supports the reports that use them.
+services:
+  ova:
+    environment:
+      OVA_DEFINITIONS_DIR: /opt/off-deploy/packs/definitions
+    volumes:
+      - type: bind
+        source: ./packs/sets/${OFF_DEPLOY_PACK_SET:?the CLI passes the set of packs}/definitions
+        target: /opt/off-deploy/packs/definitions
+        read_only: true
+        bind:
+          create_host_path: false

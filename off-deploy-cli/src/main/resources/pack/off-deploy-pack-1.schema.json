@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-fitness-framework.org/off-deploy/pack/v1/off-deploy-pack.schema.json",
+  "title": "off-deploy check pack descriptor, format version 1",
+  "description": "The file off-deploy-pack.json of a check pack release. off-deploy pack install reads it to know what the release holds. Every file it names, and the descriptor itself, must be a file of the GitHub release and be listed in its SHA256SUMS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["formatVersion", "name", "version", "minimumOfeVersion"],
+  "anyOf": [{ "required": ["plugin"] }, { "required": ["artifacts"] }],
+  "dependentSchemas": {
+    "profiles": {
+      "anyOf": [
+        { "required": ["artifacts"] },
+        { "properties": { "profiles": { "maxItems": 0 } } }
+      ]
+    }
+  },
+  "properties": {
+    "$schema": {
+      "description": "Optional: the URL of this schema, for editors.",
+      "type": "string"
+    },
+    "formatVersion": {
+      "description": "The version of this format.",
+      "const": 1
+    },
+    "name": {
+      "description": "The pack's name: its GitHub repository, owner/name.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
+    },
+    "version": {
+      "description": "The pack's version; the release's tag is v<version>.",
+      "type": "string",
+      "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[0-9A-Za-z][0-9A-Za-z.-]{0,63})?$"
+    },
+    "minimumOfeVersion": {
+      "description": "The lowest released OFE version the pack runs with.",
+      "type": "string",
+      "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$"
+    },
+    "plugin": {
+      "description": "The plug-in JAR with the pack's checks; at most one. It runs in the OFE's check runner.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._+-]{0,195}\\.jar$"
+    },
+    "artifacts": {
+      "description": "The archive with the artifacts the checks read (schemas, codelists, profiles); at most one. It holds artifacts.json or sha-256/ at its top or in its only top-level directory, and only plain files and directories.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._+-]{0,192}\\.tar\\.gz$"
+    },
+    "definitions": {
+      "description": "The definition documents, files of the release. They are published to the operator's catalogue and given to the evaluator.",
+      "type": "array",
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9._+-]{0,194}\\.json$"
+      }
+    },
+    "profiles": {
+      "description": "The fitness profiles to publish to the operator's catalogue, by their full path in the artifacts archive, including its top-level directory. Profiles that are not listed are not published. A profile of the same purpose in a new version does not replace the earlier one: the evaluator then answers PROFILE_AMBIGUOUS to a search by purpose, and users name the profile by id and digest.",
+      "type": "array",
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 500,
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9._+-]*(/[A-Za-z0-9_][A-Za-z0-9._+-]*)*\\.json$"
+      }
+    }
+  }
+}

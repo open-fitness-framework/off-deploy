@@ -33,6 +33,10 @@ public final class FolderAccess {
 
   private static final long LOCK_RETRY_MILLIS = 20;
 
+  /** The folders whose lock this thread holds. */
+  private static final ThreadLocal<Set<Path>> HELD =
+      ThreadLocal.withInitial(java.util.HashSet::new);
+
   private final FolderTools tools;
 
   /**
@@ -175,7 +179,8 @@ public final class FolderAccess {
 
   /**
    * Waits for and takes the lock of a folder holding files a command writes, so that two commands
-   * never write at the same time.
+   * never write at the same time. A command that holds the lock may take it again on the same
+   * thread, e.g. {@code up} when it replaces a key.
    *
    * @param folder the folder holding the files; created with mode {@code 0700} when missing
    * @return the lock; closing it releases the lock
@@ -183,6 +188,23 @@ public final class FolderAccess {
    */
   public static java.io.Closeable lock(Path folder) throws IOException {
     Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(SecretFiles.FOLDER_MODE));
+    Path key = folder.toRealPath();
+    if (!HELD.get().add(key)) {
+      return () -> {}; // the outer command releases it
+    }
+    try {
+      java.io.Closeable lock = lockFile(folder);
+      return () -> {
+        HELD.get().remove(key);
+        lock.close();
+      };
+    } catch (IOException | RuntimeException e) {
+      HELD.get().remove(key);
+      throw e;
+    }
+  }
+
+  private static java.io.Closeable lockFile(Path folder) throws IOException {
     FileChannel channel =
         FileChannel.open(
             folder.resolve(LOCK_FILE),

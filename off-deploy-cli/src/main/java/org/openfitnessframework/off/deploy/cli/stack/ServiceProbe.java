@@ -32,31 +32,63 @@ public interface ServiceProbe {
   Response get(URI uri, @Nullable String bearer, Duration timeout) throws IOException;
 
   /**
+   * Sends a JSON document with {@code POST}.
+   *
+   * @param uri the URL, e.g. {@code http://ofc:8080/v1/definitions}
+   * @param bearer a token for {@code Authorization}; never logged or printed
+   * @param body the document's bytes, sent unchanged
+   * @param timeout the time limit
+   * @return the answer
+   * @throws IOException if the service cannot be reached
+   */
+  default Response post(URI uri, String bearer, byte[] body, Duration timeout) throws IOException {
+    throw new IOException("this probe only reads");
+  }
+
+  /**
    * Requests with the JDK's HTTP client, without redirects.
    *
    * @return the probe
    */
   static ServiceProbe http() {
-    return (uri, bearer, timeout) -> {
-      HttpClient client =
-          HttpClient.newBuilder()
-              .followRedirects(HttpClient.Redirect.NEVER)
-              .connectTimeout(timeout)
-              .build();
-      HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(timeout).GET();
-      if (bearer != null) {
-        request.header("Authorization", "Bearer " + bearer);
+    return new ServiceProbe() {
+      @Override
+      public Response get(URI uri, @Nullable String bearer, Duration timeout) throws IOException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri).GET();
+        if (bearer != null) {
+          request.header("Authorization", "Bearer " + bearer);
+        }
+        return send(request, timeout);
       }
-      try {
-        HttpResponse<String> response =
-            client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        return new Response(response.statusCode(), response.body());
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new IOException("interrupted", e);
-      } finally {
-        client.close();
+
+      @Override
+      public Response post(URI uri, String bearer, byte[] body, Duration timeout)
+          throws IOException {
+        return send(
+            HttpRequest.newBuilder(uri)
+                .header("Authorization", "Bearer " + bearer)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)),
+            timeout);
       }
     };
+  }
+
+  private static Response send(HttpRequest.Builder request, Duration timeout) throws IOException {
+    HttpClient client =
+        HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(timeout)
+            .build();
+    try {
+      HttpResponse<String> response =
+          client.send(request.timeout(timeout).build(), HttpResponse.BodyHandlers.ofString());
+      return new Response(response.statusCode(), response.body());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted", e);
+    } finally {
+      client.close();
+    }
   }
 }

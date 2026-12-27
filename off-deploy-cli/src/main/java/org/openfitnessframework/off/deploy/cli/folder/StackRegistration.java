@@ -335,7 +335,13 @@ public final class StackRegistration implements FolderRegistration {
         : "be a plain e-mail address such as contact@example.org";
   }
 
-  static @Nullable String memoryLimit(String value) {
+  /**
+   * The rule for a memory limit.
+   *
+   * @param value the value
+   * @return what the value must be, or null if it is valid
+   */
+  public static @Nullable String memoryLimit(String value) {
     java.util.regex.Matcher matcher = SIZE.matcher(value);
     if (!matcher.matches()
         || matcher.group(1).length() > 12
