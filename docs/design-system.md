@@ -12,7 +12,7 @@
 
 ## CLI (`off-deploy`)
 
-- **Commands:** `setup`, `check`, `status`, `up`, `down`, `logs`, `ca`, `config`, `secret set`, `pack install|remove|list`, `token mint|jwks|rotate|serve|refresh` (`token refresh` runs as the stack's `token-refresh` service), `client add|secret|remove|list`, `backup`, `restore`, `upgrade`, `version`, `wrapper`. Each command works on the deployment folder given by `--dir` (default: the current directory).
+- **Commands:** `setup`, `check`, `status`, `up`, `down`, `logs`, `ca`, `config`, `secret set`, `pack install|remove|list|schema`, `token mint|jwks|rotate|serve|refresh` (`token refresh` runs as the stack's `token-refresh` service), `client add|secret|remove|list`, `backup`, `restore`, `upgrade`, `version`, `wrapper`. Each command works on the deployment folder given by `--dir` (default: the current directory).
 - **Output:** results to stdout; diagnostics and progress to stderr, never parsed. Human-readable by default; `--json` gives one JSON document.
 - **Messages:** one line per problem: `ERROR <CODE>: <what happened>. <what to do>.`, for example `ERROR SETTING_UNKNOWN: OFC_HOSTNAME is not a setting (did you mean OFC_HOST?). Fix the name in .env.` Codes are `UPPER_SNAKE_CASE`, in one documented enum.
 - **Exit codes:**
@@ -20,16 +20,17 @@
   - `1` the command ran but the stack is not healthy (`status`, `up` waiting for `/readyz`) or a check pack was refused;
   - `2` usage error or invalid settings, accounts or pack list;
   - `3` internal error;
-  - `4` a dependency is unreachable (Docker, the registry, GitHub Releases).
+  - `4` a dependency is unreachable (Docker, the registry, GitHub Releases, Sigstore's trust root).
 - **No interactive prompts.** Destructive steps (`restore`, `pack remove`, `token rotate`, `client remove`) refuse without `--yes` and say what they would do.
 - **Secrets in output:** only `client add` and `client secret` print a client secret, once each, and say it cannot be shown again. Tokens printed by `token mint` go to stdout only, never to logs.
 - **Secrets as input:** a secret the operator provides (e.g. `s3-secret-key`) is piped into `off-deploy secret set <name>` from standard input; a value as an argument or typed at a terminal is refused, and the value is never printed.
 
 ## Deployment folder and settings
 
-- **Files:** `.env` (settings), `accounts.yaml`, `packs.yaml`, optional `compose.override.yml`, `secrets/` (never committed), `.gitignore`. `setup` writes them with comments; nothing else in the folder comes from the release.
+- **Files:** `.env` (settings), `accounts.yaml`, `packs.yaml`, optional `compose.override.yml`, `secrets/` and `packs/` (never committed), `.gitignore`. `setup` writes them with comments; nothing else in the folder comes from the release.
 - **Settings file:** one `KEY=value` per line, grouped under comment headings (Identity, Hosts and TLS, Operator details, Resources, Backup). Every line has a comment above it saying what it does, its default and an example. Names are `UPPER_SNAKE_CASE` without a service prefix where they are off-deploy's own (`MODE`, `OFE_HOST`, `BACKUP_TARGET`); sizes in bytes or with `M`/`G` suffixes, durations in ISO 8601, as in the OFE.
 - **Release reference:** one line, `OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:X.Y.Z@sha256:…`, the only thing `upgrade` changes.
+- **Check packs:** `packs.yaml` is written by the `pack` commands only (`setup` creates it empty). `PACK_OWNERS` in `.env` lists the GitHub owners whose packs may be installed, separated by commas (default `open-fitness-framework`). A pack is named `<name>@<version>` or `<owner>/<name>@<version>`, always with an exact version. No option or setting skips the check of a pack's origin. Commands, codes and the rules for pack releases: [check-packs.md](check-packs.md).
 - **YAML files:** small and flat; unknown keys are errors.
 - **Accounts:** account ids and org ids never change and are never reused, because the services keep them and an org owns its OFC entries. `client remove` leaves the account in `accounts.yaml` marked `removed: true` with its org, so the id and an org named only by removed accounts stay reserved; never delete such an entry. The id `ofe` is reserved for the stack (the OFE publishing to the OFC with `ofc:publish` and the org `STACK_ORG`): `setup` adds it, the `client` commands refuse it (`CLIENT_RESERVED`), and `check` refuses a changed entry (`ACCOUNT_RESERVED`).
 

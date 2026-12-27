@@ -13,7 +13,7 @@ import picocli.CommandLine.Option;
     name = "setup",
     mixinStandardHelpOptions = true,
     description = {
-      "Creates a deployment folder (.env, accounts.yaml, .gitignore, secrets/) for the release"
+      "Creates a deployment folder (.env, accounts.yaml, packs.yaml, .gitignore, secrets/) for the release"
           + " named by --image, in local mode unless --domain is given.",
       "In an existing folder it adds only the settings and secrets that are missing and never"
           + " changes anything."
