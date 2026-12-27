@@ -39,7 +39,7 @@ The first version runs one OFE (with its check runner), one OFC and one OVA on o
 ## Constraints
 
 - **Language and build:** Java 21 minimum, Maven Wrapper, multi-module; same quality gates and release component as the sibling OFF repositories. Details in [`docs/stack.md`](stack.md).
-- **Dependencies:** `org.open-fitness-framework:off-core` as a released version from Maven Central only (0.3.0 at `/init`) for strict JSON and ES256 signing. The stack pins released service images by tag and digest: OFE 0.3.x, OFC 0.1.x, OVA 0.1.x.
+- **Dependencies:** `org.open-fitness-framework:off-core` as a released version from Maven Central only (0.3.0 at `/init`) for strict JSON and ES256 signing. The stack pins released service images by tag and digest: OFE 0.4.x, OFC 0.1.x, OVA 0.1.x.
 - **Simplicity:** the only host requirements are Docker Engine with the Compose plugin and, in domain mode, DNS names. No GitHub account, secrets store, SSH deploy chain or factory host tooling is needed to run a stack. Every addition is weighed against that.
 - **The services as built are fixed:** `off-deploy` configures them only through their documented settings. A missing setting is fixed in the service repository (briefing section 8), not worked around here.
 - **Token contract:** fixed by the services as built; the token server must not extend it. Anything beyond it (user management, sign-in, organisations, plans, quotas, metering) is out of scope; such an issuer can replace the token server without changing the stack.
