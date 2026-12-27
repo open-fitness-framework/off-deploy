@@ -1,12 +1,12 @@
 # QA Report: PROJ-9 Check Packs: Install, Remove, List (#29)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-27 · **Commit:** `8829b43` (plus this report)
+**Tested on:** 2026-12-27 · **Commit:** `8829b43`, and again after the first acceptance (B-2, B-3)
 
 ## Result
 **Production-ready:** Yes, provided the stack test (`StackIT`) is green in CI
 - Acceptance criteria: 26 of 28 passed in the factory container; AC-9 and AC-28 need running containers (Docker daemon) and are covered by `StackIT`, which runs only in CI and was **not run here**
-- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (one found and fixed, see below)
+- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (three found and fixed, see below)
 
 How it was tested without Docker: `PackCommandsTest` runs the real commands with the real download, attestation check and unpacking against a local HTTP server, and a simulated Compose, OFC and OVA. Where a line below says "simulated stack", `StackIT` repeats it in CI with real containers. In addition, the packaged JAR was run by hand, with a stand-in for the `docker` program.
 
@@ -27,7 +27,7 @@ How it was tested without Docker: `PackCommandsTest` runs the real commands with
 - ✅ AC-14: `runner` or `ofe`, stopping or not ready in time; previous set and `packs.yaml` restored (simulated stack). The real runner gives exit code 2 and `DUPLICATE_CHECK` for two packs with the same checks, which is the text the command reads
 - ✅ AC-15: `PACK_ROLLBACK_FAILED` with `off-deploy logs runner`, exactly one attempt
 - ✅ AC-16: two packs installed with `--no-restart`, applied by one `up` with one restart; same for a removal and a stopped stack
-- ✅ AC-17: refused publication and a service that is not ready; the pack is named, nothing is rolled back
+- ✅ AC-17: refused publication and a service that is not ready; the pack is named, nothing is rolled back; the files the services run with stay until an `up` succeeds
 - ✅ AC-18, AC-19: confirmation, removal, kept definitions after replacement and removal
 - ✅ AC-20: three states, text and JSON, no pack
 - ✅ AC-21: file created by `setup` in new and existing folders; 15 invalid files; same error from `check`, `up` and the `pack` commands
@@ -43,7 +43,7 @@ How it was tested without Docker: `PackCommandsTest` runs the real commands with
 - ✅ EC-1: HTTP 403 and 502, refused connection, a transfer that never ends, no trust root → exit 4, nothing started
 - ✅ EC-2 · ✅ EC-3 · ✅ EC-4 (real runner; the rollback on real containers is in `StackIT`)
 - ✅ EC-5: profile sent again once the OFE has published (simulated stack)
-- ✅ EC-6 · ✅ EC-7: interrupted before and after recording; restored by `pack list`, overtaken by `up`
+- ✅ EC-6 · ✅ EC-7: interrupted before and after recording, and while a waiting pack is applied; restored by `pack list`, overtaken by `up`
 - ✅ EC-8 · ✅ EC-9 · ✅ EC-10 · ✅ EC-11 · ✅ EC-12 · ✅ EC-13
 - ✅ EC-14: in `docs/check-packs.md` and in the schema
 
@@ -54,6 +54,8 @@ How it was tested without Docker: `PackCommandsTest` runs the real commands with
 
 ## Bugs
 - **B-1 (Medium, fixed):** the archive library removes the leading `/` from names over 100 characters, so such an absolute path was unpacked inside the pack's directory instead of being refused (AC-25). It could not leave the directory. The archive reader now sees these headers and refuses them (`PackStoreTest`)
+- **B-2 (High, found by the acceptance, fixed):** `pack install` of a waiting pack, interrupted during the restart, was then shown as installed although the services ran without it (EC-7, AC-12, AC-20). It is now undone and shown as waiting (`anInterruptedInstallOfAWaitingPackIsUndone`)
+- **B-3 (High, found by the acceptance, fixed):** after a failed `up`, a `pack` command with `--no-restart` deleted the files the running services mount (AC-16, AC-17). They now stay until the services are ready with other packs. In the same situation, going back to the version applied before was shown as installed although another one ran; it now waits for `up` (`aFailedUpKeepsTheFilesOfTheRunningServices`)
 
 ## Security
 - A foreign or missing attestation cannot be bypassed; the test's way to use another trust root is only in test classes, which are not in the image
@@ -64,7 +66,7 @@ How it was tested without Docker: `PackCommandsTest` runs the real commands with
 - No open findings
 
 ## Automated Tests
-- Unit: 191 tests in `off-deploy-cli`, green; line coverage 92 %, branch coverage 86 % (gates 80 % / 70 %)
+- Unit: 193 tests in `off-deploy-cli`, green; coverage gates (80 % lines, 70 % branches) met
 - E2E: `StackIT`, one new test over the whole life of a pack (install, repeat, rollback, rebuild, removal); compiled here, runs in CI
 - `scripts/check-bundle`, Spotless, Error Prone and NullAway: green
 - The image's Maven build was repeated in a clean copy of the repository without the E2E sources: green

@@ -43,8 +43,9 @@ Compose bundle
 **`packs/`** (deployment folder, git-ignored, can always be rebuilt from `packs.yaml`):
 - the *store*: the release files of every listed pack exactly as downloaded: `SHA256SUMS`, descriptor, JAR, archive, definitions;
 - the *sets*: one directory per combination of packs, with the plug-in, artifact and definition directories the services mount. A set is never changed once it is in use; its name is derived from its content;
-- the note *applied*: which packs the running stack was started and published with, so that `pack list` can say "waiting for `up`". If it is missing (restore), everything counts as waiting; publishing again is harmless;
-- the note *switching*: exists only while a command changes the running packs, so that an interrupted change is noticed.
+- the note *applied*: which packs the services were last ready and published with, so that `pack list` can say "waiting for `up`". If it is missing (restore), everything counts as waiting; publishing again is harmless;
+- the note *started*: every combination the services were started with since then, written before the start and removed once they are ready. While it exists, any of them may be running: their files are kept, and an interrupted change is undone;
+- the note *switching*: exists only while a command changes the running packs, so that an interrupted change is noticed. Without *started*, the services were ready and only the recording is missing: the change is finished.
 
 **Descriptor** `off-deploy-pack.json` in each pack release: format version, name, version, minimum OFE version, plug-in JAR (at most one), artifacts archive (at most one), definition documents, profile paths in the archive.
 
@@ -116,3 +117,4 @@ Additions and deviations:
 - **Absolute paths in long tar names:** Commons Compress removes the leading `/` from names in extended headers without saying so. The archive reader looks at those headers itself and refuses them, and limits them to 1 MiB (AC-25).
 - **Sigstore's library without its signing parts:** the OpenID login and gRPC clients are excluded; the image contains no Jackson 2. A few of its transitive versions are pinned in the parent POM because its modules ask for different ones.
 - **Tests:** unit tests run the real download, attestation check and unpacking against a local HTTP server with keys made at test time. The stack test uses the real files of off-checks-inspire-tn 0.1.0, checked by their SHA-256, with a descriptor and an attestation made by the test, in an image derived from the built one. The release image has no option or setting for this.
+- **The note *started* (after the first acceptance):** the first version concluded from `packs.yaml` alone that an interrupted change had finished, which is wrong for a waiting pack (EC-7), and did not know what runs after a failed `up`, so its files could be deleted (AC-16, AC-17).
