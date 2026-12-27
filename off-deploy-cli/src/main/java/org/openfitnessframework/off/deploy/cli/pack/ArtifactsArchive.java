@@ -1,15 +1,19 @@
 package org.openfitnessframework.off.deploy.cli.pack;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Reads a pack's artifacts archive ({@code .tar.gz}) and passes on only plain files and directories
@@ -61,7 +65,7 @@ final class ArtifactsArchive {
 
   void visit(Visitor visitor) throws IOException, InvalidException {
     try (InputStream raw = Files.newInputStream(file);
-        TarArchiveInputStream tar = open(raw)) {
+        Tar tar = open(raw)) {
       Set<List<String>> files = new HashSet<>();
       long[] left = {maxUnpacked};
       int entries = 0;
@@ -93,22 +97,69 @@ final class ArtifactsArchive {
     }
   }
 
-  private static TarArchiveInputStream open(InputStream raw) throws InvalidException {
+  /**
+   * The library removes a leading {@code /} from names in extended headers without a trace, and
+   * reads those headers into memory whatever their size; this sees both.
+   */
+  private static final class Tar extends TarArchiveInputStream {
+    private static final int MAX_HEADERS = 1024 * 1024;
+    private static final Pattern ABSOLUTE = Pattern.compile("[0-9]+ path=/");
+
+    private final ByteArrayOutputStream headers = new ByteArrayOutputStream();
+    private boolean inHeaders;
+    private boolean absolute;
+
+    Tar(InputStream in) {
+      super(in, "UTF-8");
+    }
+
+    /** The next entry; the current one must have been read to its end. */
+    @Nullable TarArchiveEntry next() throws IOException, InvalidException {
+      headers.reset();
+      inHeaders = true;
+      TarArchiveEntry entry = getNextEntry();
+      inHeaders = false;
+      if (absolute || ABSOLUTE.matcher(headers.toString(StandardCharsets.ISO_8859_1)).find()) {
+        throw unsafe("/" + (entry == null ? "" : entry.getName()));
+      }
+      return entry;
+    }
+
+    @Override
+    public int read(byte[] buffer, int offset, int length) throws IOException {
+      int count = super.read(buffer, offset, length);
+      if (inHeaders && count > 0) {
+        headers.write(buffer, offset, count);
+        if (headers.size() > MAX_HEADERS) {
+          throw new IOException("too large headers");
+        }
+      }
+      return count;
+    }
+
+    @Override
+    protected byte[] getLongNameData() throws IOException {
+      byte[] name = super.getLongNameData();
+      absolute |= name != null && name.length > 0 && name[0] == '/';
+      return name;
+    }
+  }
+
+  private static Tar open(InputStream raw) throws InvalidException {
     try {
-      return new TarArchiveInputStream(
+      return new Tar(
           GzipCompressorInputStream.builder()
               .setInputStream(new java.io.BufferedInputStream(raw))
               .setDecompressConcatenated(true)
-              .get(),
-          "UTF-8");
+              .get());
     } catch (IOException e) {
       throw new InvalidException("the archive is not a .tar.gz file");
     }
   }
 
-  private static TarArchiveEntry next(TarArchiveInputStream tar) throws InvalidException {
+  private static @Nullable TarArchiveEntry next(Tar tar) throws InvalidException {
     try {
-      return tar.getNextEntry();
+      return tar.next();
     } catch (IOException | RuntimeException e) {
       throw new InvalidException("the archive cannot be read as .tar.gz");
     }
