@@ -4,10 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
-import dev.sigstore.TrustedRootProvider;
 import dev.sigstore.trustroot.SigstoreConfigurationException;
-import dev.sigstore.trustroot.SigstoreTrustedRoot;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -20,13 +17,7 @@ class AttestationVerifierTest {
   private static final byte[] SUMS = "sums".getBytes(StandardCharsets.UTF_8);
 
   private final TestSigstore sigstore = new TestSigstore();
-  private final AttestationVerifier verifier = new AttestationVerifier(trust(sigstore));
-
-  static TrustedRootProvider trust(TestSigstore sigstore) {
-    return () ->
-        SigstoreTrustedRoot.from(
-            new ByteArrayInputStream(sigstore.trustedRoot().getBytes(StandardCharsets.UTF_8)));
-  }
+  private final AttestationVerifier verifier = new AttestationVerifier(sigstore.trust());
 
   private static byte[] digest(byte[] bytes) {
     return Documents.sha256().digest(bytes);

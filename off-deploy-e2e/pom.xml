@@ -14,6 +14,18 @@
   <description>End-to-end tests against the token server at BASE_URL (the built image in the CI test environment). Not published.</description>
 
   <dependencies>
+    <!-- packs and attestations made at test time (PROJ-9) -->
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-deploy-cli</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.open-fitness-framework</groupId>
+      <artifactId>off-deploy-cli</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>

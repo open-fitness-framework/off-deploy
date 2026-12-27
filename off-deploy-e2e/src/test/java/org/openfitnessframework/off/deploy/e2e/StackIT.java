@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -901,10 +902,247 @@ class StackIT {
     assertThat(stored.body()).isEqualTo(definitionBody);
   }
 
-  // AC-26
+  // PROJ-9: AC-8, AC-9, AC-10, AC-12, AC-14, AC-16, AC-19, AC-22, AC-27, AC-28, EC-4
 
   @Test
   @Order(6)
+  void aCheckPackIsInstalledRolledBackRebuiltAndRemoved() throws Exception {
+    Map<String, byte[]> files = CheckPacks.download();
+    CheckPacks.Released released = CheckPacks.packs(files);
+    String releaseImage = settingOf("OFF_DEPLOY_IMAGE");
+    setEnv("OFF_DEPLOY_IMAGE", packTestImage(released));
+    Result before = offDeploy("up");
+    assertThat(before.code()).as(before.toString()).isZero();
+    String services = runningServices();
+
+    // AC-28: from the start of the command to its exit
+    long start = System.nanoTime();
+    Result install = offDeploy("pack", "install", CheckPacks.INSPIRE);
+    Duration took = Duration.ofNanos(System.nanoTime() - start);
+    assertThat(install.code()).as(install.toString()).isZero();
+    System.out.println("PROJ-9 AC-28: off-deploy pack install took " + took.toMillis() + " ms");
+    assertThat(took).isLessThanOrEqualTo(Duration.ofMinutes(3));
+    assertThat(runningServices()).as("AC-27: no additional service").isEqualTo(services);
+
+    // AC-9: the same directories, read-only, and exactly the pack's JAR
+    String allowlist =
+        "sha-256:" + sha256(java.util.Objects.requireNonNull(files.get(CheckPacks.JAR)));
+    for (String service : List.of("ofe", "runner")) {
+      assertThat(variable(service, "OFE_PLUGIN_ALLOWLIST")).as(service).isEqualTo(allowlist);
+      int mounts = 0;
+      for (JsonNode mount : JSON.readTree(inspect(service, "{{json .Mounts}}"))) {
+        if (mount.path("Destination").asString().startsWith("/opt/off-deploy/packs/")) {
+          assertThat(mount.path("RW").asBoolean()).as(mount.toString()).isFalse();
+          mounts++;
+        }
+      }
+      assertThat(mounts).as(service).isEqualTo(2);
+    }
+    assertThat(packMounts("runner")).isEqualTo(packMounts("ofe"));
+    assertThat(inspect("runner", "{{.HostConfig.NetworkMode}}")).isEqualTo("none");
+    assertThat(inspect("runner", "{{.HostConfig.ReadonlyRootfs}}")).isEqualTo("true");
+    assertThat(inspect("runner", "{{json .HostConfig.CapDrop}}")).isEqualTo("[\"ALL\"]");
+    awaitRunner();
+    assertThat(supportedDefinitions()).containsAll(digests(released.definitions()));
+
+    // AC-10: byte for byte what the pack has
+    for (byte[] document : released.published()) {
+      Http stored = curl("GET", OFC + "/artifacts/sha256/" + sha256(document), null);
+      assertThat(stored.status()).isEqualTo(200);
+      assertThat(stored.body()).isEqualTo(document);
+    }
+    Result list = offDeploy("pack", "list", "--json");
+    assertThat(list.code()).as(list.toString()).isZero();
+    JsonNode listed = JSON.readTree(list.out());
+    assertThat(listed.path("waitingForUp").asBoolean()).isFalse();
+    assertThat(listed.path("packs").path(0).path("state").asString()).isEqualTo("installed");
+
+    // AC-12
+    String ofeStarted = inspect("ofe", "{{.State.StartedAt}}");
+    Result again = offDeploy("pack", "install", CheckPacks.INSPIRE);
+    assertThat(again.code()).as(again.toString()).isZero();
+    Result upAgain = offDeploy("up");
+    assertThat(upAgain.code()).as(upAgain.toString()).isZero();
+    assertThat(inspect("ofe", "{{.State.StartedAt}}")).isEqualTo(ofeStarted);
+
+    // AC-14, EC-4: a pack whose checks are installed already stops the runner
+    String packsYaml = Files.readString(FOLDER.resolve("packs.yaml"));
+    Result duplicate = offDeploy("pack", "install", CheckPacks.DUPLICATE);
+    assertThat(duplicate.code()).as(duplicate.toString()).isEqualTo(1);
+    assertThat(duplicate.err()).contains("PACK_ROLLED_BACK", "runner", "DUPLICATE_CHECK");
+    assertThat(Files.readString(FOLDER.resolve("packs.yaml"))).isEqualTo(packsYaml);
+    assertThat(variable("ofe", "OFE_PLUGIN_ALLOWLIST")).isEqualTo(allowlist);
+    awaitRunner();
+
+    // AC-22: everything in packs/ comes back from packs.yaml alone
+    String tree = packTree();
+    assertThat(tree).contains(CheckPacks.PROFILE.substring(CheckPacks.PROFILE.indexOf('/') + 1));
+    removePackFiles();
+    Result rebuilt = offDeploy("up");
+    assertThat(rebuilt.code()).as(rebuilt.toString()).isZero();
+    assertThat(packTree()).isEqualTo(tree);
+    awaitRunner();
+
+    // AC-16, AC-19: removed with the next up; its definitions stay supported
+    Result remove = offDeploy("pack", "remove", CheckPacks.INSPIRE_NAME, "--yes", "--no-restart");
+    assertThat(remove.code()).as(remove.toString()).isZero();
+    assertThat(variable("runner", "OFE_PLUGIN_ALLOWLIST")).isEqualTo(allowlist);
+    Result up = offDeploy("up");
+    assertThat(up.code()).as(up.toString()).isZero();
+    assertThat(variable("runner", "OFE_PLUGIN_ALLOWLIST")).isNull();
+    assertThat(packMounts("ofe")).isEmpty();
+    assertThat(supportedDefinitions()).containsAll(digests(released.definitions()));
+
+    setEnv("OFF_DEPLOY_IMAGE", releaseImage);
+    Result back = offDeploy("up");
+    assertThat(back.code()).as(back.toString()).isZero();
+  }
+
+  /**
+   * An image like the release's, whose commands get packs from the test's releases instead of
+   * GitHub, pushed to the test registry.
+   */
+  private static String packTestImage(CheckPacks.Released released) throws Exception {
+    Path content = WORK.resolve("pack-test");
+    CheckPacks.write(content, released);
+    String repository = RELEASE.substring(0, RELEASE.lastIndexOf(':'));
+    String reference = repository + ":e2e-packs";
+    Result created = docker("create", RELEASE);
+    assertThat(created.code()).as(created.toString()).isZero();
+    String container = created.out().strip();
+    try {
+      Result copied = docker("cp", content.toString(), container + ":/opt/off-deploy/pack-test");
+      assertThat(copied.code()).as(copied.toString()).isZero();
+      Result committed =
+          docker(
+              "commit",
+              "--change",
+              "ENTRYPOINT [\"java\", \"-XX:MaxRAMPercentage=75\", \"-XX:TieredStopAtLevel=1\","
+                  + " \"-cp\", \"/opt/off-deploy/off-deploy.jar:/opt/off-deploy/pack-test/tests.jar\","
+                  + " \"org.openfitnessframework.off.deploy.cli.PackTestMain\","
+                  + " \"/opt/off-deploy/pack-test/releases\"]",
+              "--change",
+              "CMD [\"token\", \"serve\"]",
+              container,
+              reference);
+      assertThat(committed.code()).as(committed.toString()).isZero();
+    } finally {
+      docker("rm", container);
+    }
+    Result pushed = docker("push", reference);
+    assertThat(pushed.code()).as(pushed.toString()).isZero();
+    Result digests =
+        docker("inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", reference);
+    for (String digest : digests.out().lines().toList()) {
+      if (digest.startsWith(repository + "@")) {
+        return reference + digest.substring(repository.length());
+      }
+    }
+    throw new AssertionError("no digest: " + digests);
+  }
+
+  /** The OFE reports its runner as up; it notices a restarted one with its next look. */
+  private static void awaitRunner() throws Exception {
+    JsonNode ofe = ofeStatus();
+    for (int attempt = 0;
+        attempt < 30 && !ofe.path("checks").path("runner").path("status").asString().equals("up");
+        attempt++) {
+      Thread.sleep(1000);
+      ofe = ofeStatus();
+    }
+    assertThat(ofe.path("checks").path("runner").path("status").asString())
+        .as(ofe.toString())
+        .isEqualTo("up");
+  }
+
+  private static String settingOf(String name) throws IOException {
+    for (String line : Files.readAllLines(FOLDER.resolve(".env"))) {
+      if (line.startsWith(name + "=")) {
+        return line.substring(name.length() + 1);
+      }
+    }
+    throw new AssertionError(name + " is not in .env");
+  }
+
+  private static String runningServices() throws Exception {
+    Result ps =
+        docker(
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=" + STACK,
+            "--format",
+            "{{.Label \"com.docker.compose.service\"}}");
+    return String.join(" ", ps.out().strip().lines().sorted().toList());
+  }
+
+  private static @Nullable String variable(String service, String name) throws Exception {
+    for (JsonNode variable : JSON.readTree(inspect(service, "{{json .Config.Env}}"))) {
+      if (variable.asString().startsWith(name + "=")) {
+        return variable.asString().substring(name.length() + 1);
+      }
+    }
+    return null;
+  }
+
+  private static List<String> packMounts(String service) throws Exception {
+    List<String> mounts = new ArrayList<>();
+    for (JsonNode mount : JSON.readTree(inspect(service, "{{json .Mounts}}"))) {
+      if (mount.path("Destination").asString().startsWith("/opt/off-deploy/packs/")) {
+        mounts.add(mount.path("Source").asString() + " " + mount.path("Destination").asString());
+      }
+    }
+    return mounts.stream().sorted().toList();
+  }
+
+  private static List<String> supportedDefinitions() throws Exception {
+    Http answer = curl("GET", OVA + "/v1/definitions/supported", null);
+    assertThat(answer.status()).as(answer.text()).isEqualTo(200);
+    List<String> digests = new ArrayList<>();
+    for (JsonNode definition : JSON.readTree(answer.body()).path("definitions")) {
+      digests.add(definition.path("digest").path("value").asString());
+    }
+    return digests;
+  }
+
+  private static List<String> digests(List<byte[]> documents) throws Exception {
+    List<String> digests = new ArrayList<>();
+    for (byte[] document : documents) {
+      digests.add(sha256(document));
+    }
+    return digests;
+  }
+
+  /** Every file the services mount, with its digest. */
+  private static String packTree() throws Exception {
+    Result tree = inFolder("cd /f/packs/sets && find . -type f -exec sha256sum {} + | sort -k 2");
+    assertThat(tree.code()).as(tree.toString()).isZero();
+    return tree.out();
+  }
+
+  private static void removePackFiles() throws Exception {
+    Result removed = inFolder("rm -rf /f/packs");
+    assertThat(removed.code()).as(removed.toString()).isZero();
+  }
+
+  private static Result inFolder(String script) throws Exception {
+    return docker(
+        "run",
+        "--rm",
+        "--user",
+        "0:0",
+        "--entrypoint",
+        "sh",
+        "--mount",
+        "type=bind,source=" + FOLDER + ",target=/f",
+        image,
+        "-c",
+        script);
+  }
+
+  // AC-26
+
+  @Test
+  @Order(7)
   void metricsAreServedOnTheInternalNetworkOnly() throws Exception {
     setEnv("METRICS", "on");
     Result up = offDeploy("up");
@@ -940,7 +1178,7 @@ class StackIT {
   // AC-16, AC-17, AC-18, AC-19
 
   @Test
-  @Order(7)
+  @Order(8)
   void s3StoresArtifactsInTheBucketWithTheSecretSetByTheOperator() throws Exception {
     Files.writeString(
         FOLDER.resolve("compose.override.yml"),
@@ -1079,7 +1317,7 @@ class StackIT {
   // AC-6, AC-7
 
   @Test
-  @Order(8)
+  @Order(9)
   void aFailedMigrationOrATimeoutIsNamed() throws Exception {
     Result slow = offDeploy("up", "--timeout", "1s");
     // the stack is already running and ready: a short timeout is enough

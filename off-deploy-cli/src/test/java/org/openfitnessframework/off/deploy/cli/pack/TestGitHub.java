@@ -7,10 +7,14 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 import org.openfitnessframework.off.deploy.cli.pack.TestPack.Release;
 
 /** GitHub's release files, releases and attestations of public repositories, on a local port. */
@@ -53,8 +57,66 @@ public final class TestGitHub implements AutoCloseable {
    * @return the tools
    */
   public PackTools tools(TestSigstore sigstore) {
-    return new PackTools(
-        base("/api/"), base("/web/"), cache -> AttestationVerifierTest.trust(sigstore));
+    return tools(sigstore.trustedRoot());
+  }
+
+  private PackTools tools(String trustedRoot) {
+    return new PackTools(base("/api/"), base("/web/"), cache -> TestSigstore.trust(trustedRoot));
+  }
+
+  private static final String TRUSTED_ROOT = "trusted-root.json";
+  private static final String ATTESTATION = "attestation.json";
+
+  /**
+   * Writes releases and their trust root to a directory, for {@link #serve}.
+   *
+   * @param dir the directory
+   * @param sigstore who attests the releases
+   * @param packs the releases
+   * @throws IOException if a file cannot be written
+   */
+  public static void write(Path dir, TestSigstore sigstore, List<TestPack> packs)
+      throws IOException {
+    Files.createDirectories(dir);
+    Files.writeString(dir.resolve(TRUSTED_ROOT), sigstore.trustedRoot());
+    for (TestPack pack : packs) {
+      Release release = pack.release(sigstore);
+      Path folder = dir.resolve(pack.name).resolve(pack.version);
+      Files.createDirectories(folder);
+      Files.writeString(folder.resolve(ATTESTATION), release.attestation());
+      for (Map.Entry<String, byte[]> file : release.files().entrySet()) {
+        Files.write(folder.resolve(file.getKey()), file.getValue());
+      }
+    }
+  }
+
+  /**
+   * Serves the releases in a directory until the process ends.
+   *
+   * @param dir a directory written by {@link #write}
+   * @return tools that use them
+   * @throws IOException if the directory cannot be read
+   */
+  public static PackTools serve(Path dir) throws IOException {
+    TestGitHub github = new TestGitHub();
+    List<Path> attestations;
+    try (Stream<Path> paths = Files.walk(dir)) {
+      attestations = paths.filter(p -> p.endsWith(ATTESTATION)).toList();
+    }
+    for (Path attestation : attestations) {
+      Path folder = attestation.resolveSibling("");
+      Map<String, byte[]> files = new HashMap<>();
+      try (Stream<Path> paths = Files.list(folder)) {
+        for (Path file : paths.filter(p -> !p.endsWith(ATTESTATION)).toList()) {
+          files.put(file.getFileName().toString(), Files.readAllBytes(file));
+        }
+      }
+      Path release = dir.relativize(folder);
+      github.publish(
+          new TestPack(release.subpath(0, 2).toString(), release.getName(2).toString()),
+          new Release(files, Files.readString(attestation)));
+    }
+    return github.tools(Files.readString(dir.resolve(TRUSTED_ROOT)));
   }
 
   /**
