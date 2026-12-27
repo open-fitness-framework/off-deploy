@@ -14,6 +14,7 @@
   - Javalin 7;
   - picocli;
   - SLF4J 2.0 with Logback, JSON lines through a small encoder of the project's own, as in the OFE;
+  - Sigstore's Java library `dev.sigstore:sigstore-java` for verifying the attestations of check packs (CLI only, without its signing dependencies), and Apache Commons Compress for reading their archives (PROJ-9);
   - Prometheus Java client for `/metrics` on the management port;
   - JSpecify (`@Nullable`).
 - **JWT / JWS:** the JDK's crypto plus off-core's strict JSON and `Signer`. No JOSE library at runtime; Nimbus JOSE+JWT in test scope only, to verify tokens the way a third party would.

@@ -2,7 +2,7 @@
 
 **Spec:** [spec.md](spec.md)
 
-**Architecture impact:** Building blocks: the CLI gets the package `…cli.pack` and the commands `pack install`, `pack remove`, `pack list`; the bundle gets three optional files (`compose.plugins.yml`, `compose.artifacts.yml`, `compose.definitions.yml`). Key flows: new flow "a check pack is installed"; "start of the stack" gets a step before and a step after the start. Data and state: `packs.yaml` (was planned) and the folder `packs/`. Interfaces: provided: the pack descriptor format and its schema (`off-deploy pack schema`), the `pack` commands (were planned); consumed: the OFC write API by the CLI and the GitHub releases of packs (were planned), new: GitHub's attestations API and Sigstore's trust root. Records: new `docs/decisions/PROJ-9-pack-descriptor.md`, `docs/decisions/PROJ-9-packs-yaml-describes-the-running-packs.md`, `docs/decisions/PROJ-9-packs-need-an-attestation-of-their-own-repository.md`, `docs/decisions/PROJ-9-one-lock-per-deployment-folder.md`
+**Architecture impact:** Building blocks: `off-deploy-e2e` also uses the CLI's test classes; the CLI gets the package `…cli.pack` and the commands `pack install`, `pack remove`, `pack list`; the bundle gets four optional files (`compose.packs.yml`, `compose.plugins.yml`, `compose.artifacts.yml`, `compose.definitions.yml`). Key flows: new flow "a check pack is installed"; "start of the stack" gets a step before and a step after the start. Data and state: `packs.yaml` (was planned) and the folder `packs/`. Interfaces: provided: the pack descriptor format and its schema (`off-deploy pack schema`), the `pack` commands (were planned); consumed: the OFC write API by the CLI and the GitHub releases of packs (were planned), new: GitHub's attestations API and Sigstore's trust root. Records: new `docs/decisions/PROJ-9-pack-descriptor.md`, `docs/decisions/PROJ-9-packs-yaml-describes-the-running-packs.md`, `docs/decisions/PROJ-9-packs-need-an-attestation-of-their-own-repository.md`, `docs/decisions/PROJ-9-one-lock-per-deployment-folder.md`
 
 ## A) Components
 ```
@@ -29,6 +29,7 @@ off-deploy-cli
 |   +-- start with packs     adds the optional bundle files and their variables
 
 Compose bundle
++-- compose.packs.yml        ofe, runner and ova are recreated together
 +-- compose.plugins.yml      ofe and runner: plug-in directory and allowlist (only with a JAR)
 +-- compose.artifacts.yml    ofe and runner: artifact directories (only with an archive)
 +-- compose.definitions.yml  ova: definitions directory (only with definitions)
@@ -87,7 +88,7 @@ No. Everything runs in the operator's CLI call; the services get files and setti
 ## H) Consequences
 At the load from the spec (one to three packs, changed a few times a year, about 0.6 MB each):
 - **Memory:** running services unchanged with one pack; each further pack with a JAR needs 918 MiB more for the runner (3416 MiB for two), reported by a warning. The CLI's own container streams files and does not hold them in memory.
-- **Response time:** install of a small pack: seconds for download and check, then the restart of three services; limit 3 minutes (AC-28), measured in the stack test. `up` with unchanged packs: a few file digests, no request to GitHub.
+- **Response time:** install of a small pack: seconds for download and check, then the restart of three services; limit 3 minutes (AC-28), measured in the stack test. `up` with unchanged packs: the archives are unpacked once into a temporary folder and compared, about a second, no request to GitHub.
 - **Storage growth:** about three times a pack's size in `packs/` (downloaded and unpacked), at most a little over 1.5 GiB per pack at the limits; unused sets and versions are deleted after a successful change. The image grows by the size of the Sigstore library.
 - **Running cost:** none. GitHub allows 60 anonymous API requests per hour and address; an install needs one or two.
 
@@ -101,6 +102,17 @@ At the load from the spec (one to three packs, changed a few times a year, about
 - **Decision:** `packs.yaml` describes the packs that run or will run after the next `up`, is written last, and everything in `packs/` can be rebuilt from it | **Simpler alternative:** one directory changed in place | **Why not enough:** no way back after a failed start (AC-14), and an interruption leaves files nobody recorded (EC-7) (2026-12-27) → record docs/decisions/PROJ-9-packs-yaml-describes-the-running-packs.md
 - **Decision:** Sigstore's Java library and fixed rules on the certificate, without a setting to relax them | **Simpler alternative:** the `gh` or `cosign` program in the image, or checksums only | **Why not enough:** `gh` needs a GitHub account for this; another program would have to be pinned, scanned and updated, and its trust root could only be replaced in tests by an option that must not exist (AC-4); checksums were rejected in the spec (2026-12-27) → record docs/decisions/PROJ-9-packs-need-an-attestation-of-their-own-repository.md
 - **Decision:** `up` and the `pack` commands hold the lock the account commands already use for their whole run | **Simpler alternative:** a second lock only for packs | **Why not enough:** `up` also writes secrets under the first lock; two locks taken in different order can block each other (EC-8) (2026-12-27) → record docs/decisions/PROJ-9-one-lock-per-deployment-folder.md
-- **Decision:** three small optional bundle files | **Simpler alternative:** always mount the directories, empty if there is no pack | **Why not enough:** the OFE refuses an empty allowlist (EC-6) and an artifact directory without artifacts (2026-12-27)
+- **Decision:** small optional bundle files, added only when a pack needs them | **Simpler alternative:** always mount the directories, empty if there is no pack | **Why not enough:** the OFE refuses an empty allowlist (EC-6) and an artifact directory without artifacts (2026-12-27)
 - **Decision:** `commons-compress` for the archive | **Simpler alternative:** a small reader of our own | **Why not enough:** long names and extended headers are easy to get wrong, and mistakes there are security holes (AC-25) (2026-12-27)
 - **Decision:** the test trust root and test GitHub address are given to the code by tests, never by a setting; the stack test builds a test image on top of the release image | **Simpler alternative:** a hidden setting | **Why not enough:** AC-4: nothing may skip the checks (2026-12-27)
+
+## Implementation
+Built as planned: package `…cli.pack`, the commands `pack install|remove|list|schema`, the steps in `up`, four bundle files, `packs.yaml` and `PACK_OWNERS` through the registry, the page `docs/check-packs.md` for operators and pack authors, and the four decision records.
+
+Additions and deviations:
+- **A fourth bundle file, `compose.packs.yml`**, carries the label that recreates `ofe`, `runner` and `ova` together (AC-8, AC-16, AC-22); it is also needed when no pack has a JAR.
+- **The restart stops `ofe` first**, then starts `runner` and `ova`, then `ofe`, so that the OFE never works with a runner that has another set of packs (AC-9).
+- **Two warnings the spec does not name:** `PACK_DEFINITIONS_MISSING` when the release of a *removed* pack no longer exists and its definitions cannot be rebuilt (the stack starts without them; for an *installed* pack `up` still refuses, EC-10), and `PACK_FILES_MISSING` in `config`, which only shows what `up` would do and downloads nothing.
+- **Absolute paths in long tar names:** Commons Compress removes the leading `/` from names in extended headers without saying so. The archive reader looks at those headers itself and refuses them, and limits them to 1 MiB (AC-25).
+- **Sigstore's library without its signing parts:** the OpenID login and gRPC clients are excluded; the image contains no Jackson 2. A few of its transitive versions are pinned in the parent POM because its modules ask for different ones.
+- **Tests:** unit tests run the real download, attestation check and unpacking against a local HTTP server with keys made at test time. The stack test uses the real files of off-checks-inspire-tn 0.1.0, checked by their SHA-256, with a descriptor and an attestation made by the test, in an image derived from the built one. The release image has no option or setting for this.

@@ -6,5 +6,9 @@ The Compose files of the stack. The CLI copies them into a temporary folder of i
 - `compose.local.yml`: added in local mode: the services trust the proxy's internal root certificate (volume `caddy-ca`): the OFE for the OFC (`OFE_OFC_CA_FILE`), the OFC and the OVA for the OFE's issuer keys (`OFC_FETCH_CA_FILE`, `OVA_FETCH_CA_FILE`).
 - `compose.s3.yml`: added with `OFC_BLOB_STORE=s3`: the OFC's S3 settings and the secret `s3-secret-key`.
 - `compose.metrics.yml`: added with `METRICS=on`: metrics on port 9464 of the OFE, the OFC, the OVA and the token server on the internal network `<STACK_NAME>-metrics`.
+- `compose.packs.yml`: added when a check pack is installed or its definitions are kept: a label with the revision of the packs, so that `ofe`, `runner` and `ova` are recreated together.
+- `compose.plugins.yml`: added when an installed pack has a JAR: the plug-in directory and its exact allowlist for `ofe` and `runner`.
+- `compose.artifacts.yml`: added when an installed pack has an artifacts archive: the artifact directories for `ofe` and `runner`.
+- `compose.definitions.yml`: added when there are pack definitions: the definitions directory of the OVA.
 
 `scripts/check-bundle` renders them with every variable the CLI sets (check `compose-bundle`).
