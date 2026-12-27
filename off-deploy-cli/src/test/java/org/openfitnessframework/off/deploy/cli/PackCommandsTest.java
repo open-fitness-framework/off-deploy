@@ -171,7 +171,7 @@ class PackCommandsTest {
         return new ProcessRunner.Result(
             0,
             """
-            {"event":"x","code":"DUPLICATE_CHECK","secret":"do-not-show"}
+            ofe: DUPLICATE_CHECK [check https://x/c 0.1.0 (plug-in b.jar)]: do-not-show
             OFE_PLUGIN_DIR is read
             """,
             "");

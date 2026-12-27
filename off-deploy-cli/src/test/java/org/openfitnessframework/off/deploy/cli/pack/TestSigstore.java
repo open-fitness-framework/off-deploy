@@ -1,5 +1,8 @@
 package org.openfitnessframework.off.deploy.cli.pack;
 
+import dev.sigstore.TrustedRootProvider;
+import dev.sigstore.trustroot.SigstoreTrustedRoot;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -395,5 +398,15 @@ public final class TestSigstore {
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  TrustedRootProvider trust() {
+    return trust(trustedRoot());
+  }
+
+  static TrustedRootProvider trust(String trustedRoot) {
+    return () ->
+        SigstoreTrustedRoot.from(
+            new ByteArrayInputStream(trustedRoot.getBytes(StandardCharsets.UTF_8)));
   }
 }

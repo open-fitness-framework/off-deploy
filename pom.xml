@@ -227,6 +227,17 @@
         <artifactId>off-deploy-token</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>org.open-fitness-framework</groupId>
+        <artifactId>off-deploy-cli</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.open-fitness-framework</groupId>
+        <artifactId>off-deploy-cli</artifactId>
+        <version>${project.version}</version>
+        <type>test-jar</type>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 
