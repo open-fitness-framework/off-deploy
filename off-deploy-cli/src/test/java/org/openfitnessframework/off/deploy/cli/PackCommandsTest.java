@@ -940,6 +940,7 @@ class PackCommandsTest {
     String working = stack.running.get("ofe");
     Path applied = folder.resolve("packs/applied.yaml");
     Path switching = folder.resolve("packs/switching.yaml");
+    Path started = folder.resolve("packs/started.yaml");
     String old = packsYaml();
 
     stack.onStop =
@@ -956,12 +957,16 @@ class PackCommandsTest {
     assertThat(switching).doesNotExist();
     assertThat(packsYaml()).isEqualTo(old);
 
-    // killed after packs.yaml was written: finished
+    // killed once the services were ready, before packs.yaml was written: finished
     ok("pack", "install", "demo@2.0.0");
-    Files.copy(folder.resolve("packs.yaml"), switching);
+    String next = packsYaml();
+    Files.writeString(switching, next);
     Files.writeString(applied, old);
+    Files.writeString(folder.resolve("packs.yaml"), old);
     stack.created.clear();
     assertThat(list().path("waitingForUp").asBoolean()).isFalse();
+    assertThat(list().path("packs").get(0).path("version").asString()).isEqualTo("2.0.0");
+    assertThat(packsYaml()).isEqualTo(next);
     assertThat(stack.created).isEmpty();
     assertThat(switching).doesNotExist();
 
@@ -972,15 +977,99 @@ class PackCommandsTest {
     assertThat(stack.running.get("ofe")).contains("demo@2.0.0");
 
     // and if the restored packs do not work either, it says so and does not try again
+    Files.writeString(started, old);
     Files.writeString(switching, old);
     stack.broken = true;
     assertThat(run("pack", "list")).isEqualTo(1);
     assertThat(err.toString()).contains("PACK_ROLLBACK_FAILED");
     stack.broken = false;
+    assertThat(list().path("waitingForUp").asBoolean()).isTrue();
     Files.writeString(switching, old);
     stack.running.clear();
     ok("pack", "list");
     assertThat(switching).doesNotExist();
+  }
+
+  // EC-7, AC-12, AC-20: packs.yaml lists a waiting pack before the services have it
+
+  @Test
+  void anInterruptedInstallOfAWaitingPackIsUndone() throws Exception {
+    up();
+    String without = stack.running.get("ofe");
+    github.publish(demo("1.0.0"), SIGSTORE);
+    ok("pack", "install", "demo@1.0.0", "--no-restart");
+    String yaml = packsYaml();
+    stack.onStop =
+        () -> {
+          throw new IllegalStateException("killed");
+        };
+    assertThat(run("pack", "install", "demo@1.0.0")).isEqualTo(3);
+    stack.running.put("runner", "half-switched");
+
+    JsonNode listed = list();
+
+    assertThat(err.toString()).contains("interrupted; restoring");
+    assertThat(listed.path("packs").get(0).path("state").asString()).isEqualTo("waiting");
+    assertThat(listed.path("waitingForUp").asBoolean()).isTrue();
+    assertThat(stack.running.get("ofe")).isEqualTo(without);
+    assertThat(stack.running.get("runner")).isEqualTo(without);
+    assertThat(packsYaml()).isEqualTo(yaml);
+
+    ok("pack", "install", "demo@1.0.0");
+    assertThat(out.toString()).contains("ofe, runner and ova are ready");
+    assertThat(stack.running.get("ofe")).contains("sha-256:");
+    assertThat(list().path("packs").get(0).path("state").asString()).isEqualTo("installed");
+  }
+
+  // AC-16, AC-17: until the next up, the services keep the files they were started with
+
+  @Test
+  void aFailedUpKeepsTheFilesOfTheRunningServices() throws Exception {
+    up();
+    github.publish(
+        new TestPack("open-fitness-framework/second", "1.0.0")
+            .plugin("second.jar", bytes("second"))
+            .definition("two.json", document(SECOND)),
+        SIGSTORE);
+    github.publish(demo("1.0.0"), SIGSTORE);
+    github.publish(demo("2.0.0"), SIGSTORE);
+    ok("pack", "install", "second@1.0.0");
+    ok("pack", "install", "demo@1.0.0");
+    ok("pack", "install", "demo@2.0.0", "--no-restart");
+    stack.badText = "demo@2.0.0";
+    assertThat(run("up", "--timeout", "10s")).isEqualTo(1);
+    Path mounted = mountedSet();
+    Map<String, String> files = tree("sets/" + mounted.getFileName());
+    assertThat(files).isNotEmpty();
+    stack.created.clear();
+
+    // back to the version applied before, which the services do not run with any more
+    ok("pack", "install", "demo@1.0.0", "--no-restart");
+    assertThat(tree("sets/" + mounted.getFileName())).isEqualTo(files);
+    JsonNode packs = list().path("packs");
+    assertThat(packs.get(0).path("state").asString()).isEqualTo("installed");
+    assertThat(packs.get(1).path("version").asString()).isEqualTo("1.0.0");
+    assertThat(packs.get(1).path("state").asString()).isEqualTo("waiting");
+
+    ok("pack", "remove", "demo", "--yes", "--no-restart");
+    assertThat(run("pack", "list")).isZero();
+    assertThat(out.toString()).contains("Changes wait for off-deploy up.");
+    assertThat(stack.created).isEmpty();
+    assertThat(mountedSet()).isEqualTo(mounted);
+    assertThat(tree("sets/" + mounted.getFileName())).isEqualTo(files);
+
+    // the next up that succeeds removes them
+    stack.badText = null;
+    ok("up");
+    assertThat(onlySet()).isEqualTo(mountedSet()).isNotEqualTo(mounted);
+    assertThat(folder.resolve("packs/started.yaml")).doesNotExist();
+    assertThat(list().path("waitingForUp").asBoolean()).isFalse();
+  }
+
+  /** The directory the runner was started with. */
+  private Path mountedSet() {
+    String revision = stack.running.getOrDefault("runner", "").split("-", 2)[0];
+    return folder.resolve("packs/sets").resolve(revision);
   }
 
   // EC-8

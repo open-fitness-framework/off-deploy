@@ -43,14 +43,25 @@ import tools.jackson.databind.json.JsonMapper;
  * lock.
  *
  * <p>{@code packs.yaml} is written last: until the services are ready with other packs it describes
- * the ones before. Two notes in {@code packs/} complete it: {@value #APPLIED} is the {@code
- * packs.yaml} the services were last started and published with (what differs waits for {@code
- * up}), and {@value #SWITCHING} is the one a command is switching to right now.
+ * the ones before. Notes in {@code packs/} complete it:
+ *
+ * <ul>
+ *   <li>{@value #APPLIED} is the {@code packs.yaml} the services were last ready and published
+ *       with; what differs waits for {@code up}.
+ *   <li>{@value #STARTED} lists every {@code packs.yaml} the services were started with since then.
+ *       It exists only until they are ready, so while it exists any of these may be running.
+ *   <li>{@value #SWITCHING} is the one a command is switching to right now. Without {@value
+ *       #STARTED} the services were ready with it and only the recording is missing.
+ * </ul>
  */
 public final class PackManager {
 
   static final String APPLIED = "applied.yaml";
   static final String SWITCHING = "switching.yaml";
+  static final String STARTED = "started.yaml";
+
+  /** Between the entries of {@link #STARTED}; the entries have no comments and quote every text. */
+  private static final String SEPARATOR = "---\n";
 
   /** Where the bundle mounts the artifact directories. */
   private static final String ARTIFACTS_MOUNT = "/opt/off-deploy/packs/artifacts/";
@@ -147,8 +158,7 @@ public final class PackManager {
       return 2;
     }
     try {
-      recover(current, timeout);
-      return work.run(current);
+      return work.run(recover(current, timeout));
     } catch (PackException e) {
       return report(e.finding());
     } finally {
@@ -160,11 +170,59 @@ public final class PackManager {
 
   private @Nullable PacksFile note(String name) {
     String text = store.note(name);
+    return text == null ? null : parse(text);
+  }
+
+  private static @Nullable PacksFile parse(String text) {
     try {
-      return text == null ? null : PacksFile.parse(text.getBytes(StandardCharsets.UTF_8));
+      return PacksFile.parse(text.getBytes(StandardCharsets.UTF_8));
     } catch (PacksFile.InvalidException e) {
       return null;
     }
+  }
+
+  /** What the services may run with instead of the applied packs; empty if they were ready. */
+  private List<PacksFile> started() {
+    String text = store.note(STARTED);
+    if (text == null) {
+      return List.of();
+    }
+    List<PacksFile> started = new ArrayList<>();
+    for (String entry : text.split("(?m)^" + SEPARATOR, -1)) {
+      PacksFile packs = parse(entry);
+      // an unreadable entry is one without packs: then no pack counts as installed
+      started.add(packs == null ? PacksFile.empty() : packs);
+    }
+    return started;
+  }
+
+  /** Records, before the services are started with other packs, that they may run with them. */
+  private void starting(PacksFile packs) throws PackException {
+    List<PacksFile> started = new ArrayList<>(started());
+    if (started.stream().noneMatch(packs::sameAs)) {
+      started.add(packs);
+      List<String> entries =
+          started.stream()
+              .map(p -> new PacksFile("", p.packs(), p.kept()).content())
+              .map(content -> new String(content, StandardCharsets.UTF_8))
+              .toList();
+      store.note(STARTED, String.join(SEPARATOR, entries).getBytes(StandardCharsets.UTF_8));
+    }
+  }
+
+  /** Whether the services run with a pack for certain, and it is published. */
+  private boolean isApplied(Pack pack) {
+    PacksFile applied = note(APPLIED);
+    return applied != null
+        && applied.packs().contains(pack)
+        && started().stream().allMatch(packs -> packs.packs().contains(pack));
+  }
+
+  /** Whether {@code up} has something to do for these packs. */
+  private boolean pending(PacksFile current) {
+    PacksFile applied = note(APPLIED);
+    return !current.sameAs(applied == null ? PacksFile.empty() : applied)
+        || !started().stream().allMatch(current::sameAs);
   }
 
   private void write(PacksFile packs) throws PackException {
@@ -312,12 +370,19 @@ public final class PackManager {
   private void tidy() {
     try {
       PacksFile current = PacksFile.read(file);
-      PacksFile applied = note(APPLIED);
-      List<Pack> releases = new ArrayList<>(current.releases());
-      Set<String> sets = new HashSet<>(ids(current));
-      if (applied != null) {
-        releases.addAll(applied.releases());
-        sets.addAll(ids(applied));
+      List<PacksFile> needed = new ArrayList<>(started());
+      needed.add(current);
+      for (String name : List.of(APPLIED, SWITCHING)) {
+        PacksFile packs = note(name);
+        if (packs != null) {
+          needed.add(packs);
+        }
+      }
+      List<Pack> releases = new ArrayList<>();
+      Set<String> sets = new HashSet<>();
+      for (PacksFile packs : needed) {
+        releases.addAll(packs.releases());
+        sets.addAll(ids(packs));
       }
       store.prune(releases, sets);
     } catch (PacksFile.InvalidException | PackException e) {
@@ -389,28 +454,44 @@ public final class PackManager {
         .toList();
   }
 
-  /** Restores the packs from before a command that was interrupted, or finishes it (EC-7). */
-  private void recover(PacksFile current, Duration timeout) throws PackException {
+  /**
+   * Finishes a command that was interrupted, or restores the packs from before it (EC-7).
+   *
+   * @return what {@code packs.yaml} says afterwards
+   */
+  private PacksFile recover(PacksFile current, Duration timeout) throws PackException {
     if (store.note(SWITCHING) == null) {
-      return;
+      return current;
     }
     PacksFile target = note(SWITCHING);
-    if (target != null && current.sameAs(target)) {
-      // packs.yaml is written only once the services are ready
-      store.note(APPLIED, current.content());
-      store.note(SWITCHING, null);
-      return;
+    if (target != null && store.note(STARTED) == null) {
+      record(current, target);
+      return target;
     }
     if (running()) {
       progress("An earlier change of the packs was interrupted; restoring the packs before it…");
       PacksFile applied = note(APPLIED);
-      PackFiles before = materialize(applied == null ? current : applied);
+      PacksFile previous = applied == null ? current : applied;
+      PackFiles before = materialize(previous);
+      starting(previous);
       stack.use(environment(before.set()));
       Stack.Failure failure = stack.restartForPacks(timeout);
+      store.note(SWITCHING, null);
       if (failure != null) {
-        store.note(SWITCHING, null);
         throw rollbackFailed("the change that was interrupted", failure);
       }
+      store.note(STARTED, null);
+    }
+    store.note(SWITCHING, null);
+    return current;
+  }
+
+  /** Records the packs the services became ready with; an interruption is finished later. */
+  private void record(PacksFile current, PacksFile next) throws PackException {
+    store.note(STARTED, null);
+    store.note(APPLIED, next.content());
+    if (!next.sameAs(current)) {
+      write(next);
     }
     store.note(SWITCHING, null);
   }
@@ -465,14 +546,13 @@ public final class PackManager {
       progress("Publishing to the OFC…");
       publisher().publish(store, waiting, timeout);
     }
+    starting(next); // before the other note, which alone would mean that they were ready
     store.note(SWITCHING, next.content());
     progress("Restarting ofe, runner and ova…");
     stack.use(environment(target.set()));
     Stack.Failure failure = stack.restartForPacks(timeout);
     if (failure == null) {
-      write(next);
-      store.note(APPLIED, next.content());
-      store.note(SWITCHING, null);
+      record(current, next);
       say(done + "; ofe, runner and ova are ready.");
       return 0;
     }
@@ -482,12 +562,14 @@ public final class PackManager {
             + failure.reason()
             + "); restoring the"
             + " previous packs…");
+    starting(before.packs());
     stack.use(environment(before.set()));
     Stack.Failure again = stack.restartForPacks(timeout);
     store.note(SWITCHING, null);
     if (again != null) {
       throw rollbackFailed(what, again);
     }
+    store.note(STARTED, null);
     throw PackException.failed(
         "PACK_ROLLED_BACK",
         what
@@ -531,10 +613,9 @@ public final class PackManager {
       PacksFile current, PackName name, String version, boolean noRestart, Duration timeout)
       throws PackException {
     Pack old = current.find(name).orElse(null);
-    PacksFile applied = note(APPLIED);
     boolean restart = !noRestart && running();
     if (old != null && old.version().equals(version)) {
-      if (applied != null && applied.packs().contains(old)) {
+      if (isApplied(old)) {
         say(old + " is installed already; nothing was changed.");
         return 0;
       }
@@ -654,15 +735,13 @@ public final class PackManager {
     return work(
         timeout,
         current -> {
-          PacksFile applied = note(APPLIED);
           List<Map<String, Object>> packs = new ArrayList<>();
           for (Pack pack : current.packs()) {
             Stored stored = store.local(pack);
-            boolean waits = applied == null || !applied.packs().contains(pack);
             packs.add(
                 entry(
                     pack,
-                    waits ? "waiting" : "installed",
+                    isApplied(pack) ? "installed" : "waiting",
                     stored == null
                         ? null
                         : stored.definitions().stream().map(Definition::id).toList()));
@@ -674,10 +753,7 @@ public final class PackManager {
                     "removed",
                     kept.definitions().stream().map(Definition::id).toList()));
           }
-          boolean pending =
-              applied == null
-                  ? !current.packs().isEmpty() || !current.kept().isEmpty()
-                  : !applied.sameAs(current);
+          boolean pending = pending(current);
           if (json) {
             Map<String, Object> document = new LinkedHashMap<>();
             document.put("packs", packs);
@@ -753,16 +829,16 @@ public final class PackManager {
         }
         warnMemory(target);
       }
-      if (store.note(SWITCHING) != null) {
-        store.note(SWITCHING, null); // from here on packs.yaml describes what is started
-      }
       stack.use(environment(target.set()));
       List<Stored> waiting = waiting(target, applied);
       String names = String.join(", ", waiting.stream().map(s -> s.pack().toString()).toList());
       int code =
           stack.up(
               timeout,
-              beforeStart,
+              environment -> {
+                Finding refused = beforeStart.run(environment);
+                return refused == null ? startingAll(current) : refused;
+              },
               () -> {
                 try {
                   publisher().publish(store, waiting, timeout);
@@ -777,15 +853,35 @@ public final class PackManager {
                       + (waiting.size() == 1 ? " " : "s ")
                       + names
                       + "; if it is the cause, remove it with off-deploy pack remove");
-      if (code == 0 && (applied == null ? target.set() != null : !applied.sameAs(current))) {
+      if (code == 0 && pending(current)) {
         store.note(APPLIED, current.content());
         waiting.forEach(s -> say("Check pack " + s.pack() + " is applied."));
+      }
+      if (code == 0) {
+        store.note(STARTED, null);
       }
       return code;
     } catch (PackException e) {
       return report(e.finding());
     } finally {
       tidy();
+    }
+  }
+
+  /** Notes that {@code up} starts the services with packs.yaml, whatever was interrupted before. */
+  private @Nullable Finding startingAll(PacksFile current) {
+    try {
+      PacksFile interrupted = note(SWITCHING);
+      if (interrupted != null) {
+        starting(interrupted);
+      }
+      if (pending(current)) {
+        starting(current);
+      }
+      store.note(SWITCHING, null);
+      return null;
+    } catch (PackException e) {
+      return e.finding();
     }
   }
 
