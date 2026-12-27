@@ -57,6 +57,10 @@ class AttestationVerifierTest {
     assertThat(refusal("1.2.3", SUMS)).contains("no attestation");
     assertThat(
             refusal(
+                "1.2.3", SUMS, sigstore.attest("S", SUMS, Identity.of("example/pack", "v1.2.4"))))
+        .contains("refs/tags/v1.2.4 instead of refs/tags/v1.2.3");
+    assertThat(
+            refusal(
                 "1.2.3",
                 SUMS,
                 sigstore.attest("S", SUMS, new Identity(issuer, "evil/pack", "evil/pack", tag))))
