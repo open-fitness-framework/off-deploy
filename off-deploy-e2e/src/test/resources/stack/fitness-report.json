@@ -1,0 +1,108 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/credentials/v2",
+    {
+      "OffFitnessReportCredential": "https://www.open-fitness-framework.org/spec/0.3/FitnessReportCredential",
+      "OffAssetSnapshot": "https://www.open-fitness-framework.org/spec/0.3/AssetSnapshot",
+      "offReport": {
+        "@id": "https://www.open-fitness-framework.org/spec/0.3/report",
+        "@type": "@json"
+      }
+    }
+  ],
+  "id": "$ID",
+  "type": [
+    "VerifiableCredential",
+    "OffFitnessReportCredential"
+  ],
+  "issuer": "$ISSUER",
+  "validFrom": "2026-11-02T10:00:00Z",
+  "validUntil": "2027-11-02T10:00:00Z",
+  "credentialSubject": {
+    "id": "https://data.city.example/buildings/snapshots/2026-11-01",
+    "type": "OffAssetSnapshot",
+    "offReport": {
+      "specVersion": "0.3-draft",
+      "subject": {
+        "assetId": "https://data.city.example/buildings",
+        "representationId": "https://data.city.example/buildings/geopackage",
+        "snapshotId": "https://data.city.example/buildings/snapshots/2026-11-01",
+        "digestKind": "content",
+        "digest": {
+          "algorithm": "sha-256",
+          "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": {
+        "kind": "whole"
+      },
+      "coverage": {
+        "kind": "complete"
+      },
+      "issuedAt": "2026-11-02T10:00:00Z",
+      "assessment": {
+        "id": "https://validator.example/runs/8812",
+        "operator": "$ISSUER",
+        "mode": "earl:automatic",
+        "method": {
+          "id": "https://validator.example/methods/buildings-check/3",
+          "digest": {
+            "algorithm": "sha-256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        },
+        "endedAt": "2026-11-02T09:58:12Z",
+        "tools": [
+          {
+            "id": "https://tools.example.org/geovalidate",
+            "version": "4.2.1"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "id": "conformity",
+          "kind": "test",
+          "definition": {
+            "id": "https://defs.example.org/off/schema-conformity/1.0",
+            "digest": {
+              "algorithm": "sha-256",
+              "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          },
+          "parameters": {
+            "schema": {
+              "id": "https://schemas.example.org/buildings/2.1",
+              "digest": {
+                "algorithm": "sha-256",
+                "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            }
+          },
+          "result": {
+            "outcome": "earl:passed"
+          },
+          "evidence": [
+            "log"
+          ],
+          "limitations": []
+        }
+      ],
+      "evidence": [
+        {
+          "id": "log",
+          "resource": {
+            "id": "https://validator.example/runs/8812/log.json",
+            "digest": {
+              "algorithm": "sha-256",
+              "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          },
+          "href": "https://validator.example/runs/8812/log.json",
+          "mediaType": "application/json",
+          "role": "log"
+        }
+      ]
+    }
+  }
+}

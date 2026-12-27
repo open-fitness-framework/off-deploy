@@ -315,7 +315,7 @@ public final class Stack {
 
   /**
    * Local mode: starts the proxy and copies its internal root certificate into the volume caddy-ca
-   * before the services start, because the OFE refuses to start without it.
+   * before the services start, because the OFE, the OFC and the OVA refuse to start without it.
    */
   private @Nullable Finding exportCa() {
     err.println("Starting the proxy and exporting its internal root certificate…");
@@ -331,8 +331,8 @@ public final class Stack {
     if (exported.exitCode() != 0) {
       return notReady(
           "CA_NOT_EXPORTED",
-          "the proxy's internal root certificate could not be copied for the OFE and the token"
-              + " server ("
+          "the proxy's internal root certificate could not be copied for the services"
+              + " ("
               + firstLine(exported.err())
               + "), so they were not started. See off-deploy logs proxy and run off-deploy up"
               + " again");

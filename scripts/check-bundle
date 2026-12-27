@@ -87,6 +87,21 @@ expect "$work/local.json" "local mode gives the OFE the internal CA for the OFC"
   '.services.ofe.environment.OFE_OFC_CA_FILE == "/run/caddy-ca/root.crt"'
 expect "$work/domain.json" "domain mode gives the OFE no CA file" \
   '.services.ofe.environment.OFE_OFC_CA_FILE == null'
+for config in "$work/domain.json" "$work/local.json"; do
+  expect "$config" "the OFC and the OVA may fetch the OFE's issuer keys through the proxy" \
+    '(.services.ofc.environment.OFC_FETCH_ALLOWED_HOSTS | split(",")
+        | index("token-server") != null and index("ofe.localhost") != null)
+      and (.services.ova.environment.OVA_FETCH_ALLOWED_HOSTS | split(",")
+        | index("token-server") != null and index("ofc") != null and index("ofe.localhost") != null)'
+done
+expect "$work/local.json" "local mode gives the OFC and the OVA the internal CA for the OFE" \
+  '.services.ofc.environment.OFC_FETCH_CA_FILE == "/run/caddy-ca/root.crt"
+    and .services.ova.environment.OVA_FETCH_CA_FILE == "/run/caddy-ca/root.crt"
+    and all(.services.ofc, .services.ova;
+      any(.volumes[]?; .source == "caddy-ca" and .read_only == true))'
+expect "$work/domain.json" "domain mode gives the OFC and the OVA no CA file" \
+  '.services.ofc.environment.OFC_FETCH_CA_FILE == null
+    and .services.ova.environment.OVA_FETCH_CA_FILE == null'
 expect "$work/local.json" "with METRICS=on the OFE serves metrics on 9464 in the metrics network" \
   '.services.ofe.environment.OFE_METRICS_ENABLED == "true"
     and .services.ofe.environment.OFE_METRICS_PORT == "9464"
