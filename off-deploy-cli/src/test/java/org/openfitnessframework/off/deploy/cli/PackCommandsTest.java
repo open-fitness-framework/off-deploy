@@ -665,6 +665,11 @@ class PackCommandsTest {
 
     ok("pack", "install", "demo@1.0.0");
     assertThat(packsYaml()).contains("version: \"1.0.0\"").doesNotContain("kept:");
+
+    ok("pack", "install", "demo@2.0.0");
+    ok("pack", "install", "demo@1.0.0");
+    assertThat(out.toString()).contains("Installed " + DEMO + "@1.0.0, replacing 2.0.0");
+    assertThat(list().path("packs").size()).isEqualTo(1);
   }
 
   // AC-14, AC-15
