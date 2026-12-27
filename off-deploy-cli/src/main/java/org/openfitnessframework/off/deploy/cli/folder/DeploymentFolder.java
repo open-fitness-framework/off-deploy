@@ -288,6 +288,12 @@ public final class DeploymentFolder {
       SecretFiles.write(
           folder, tools, new Secret.Context(random, state.values(), state.now()), report);
       writeAccounts(folder, options.operator(), report);
+      for (Map.Entry<String, String> file : tools.registry().files().entrySet()) {
+        if (!exists(folder.resolve(file.getKey()))) {
+          writeNew(folder.resolve(file.getKey()), file.getValue(), options.operator());
+          report.created(file.getKey());
+        }
+      }
       writeGitignore(folder, options.operator(), report);
       if (newFolder) {
         writeNewEnv(envFile, initial, options.operator());
@@ -399,34 +405,44 @@ public final class DeploymentFolder {
       throws WriteFailure {
     Path file = folder.resolve(GITIGNORE);
     if (!exists(file)) {
-      writeNew(file, "# The secrets of this stack never go into git.\nsecrets/\n", operator);
+      StringBuilder text =
+          new StringBuilder("# The secrets of this stack never go into git.\nsecrets/\n");
+      if (!tools.registry().ignored().isEmpty()) {
+        text.append("# Files off-deploy downloads and rebuilds.\n");
+        tools.registry().ignored().forEach(entry -> text.append(entry).append('\n'));
+      }
+      writeNew(file, text.toString(), operator);
       report.created(GITIGNORE);
       return;
     }
+    ignore(file, "secrets/", report);
+    for (String entry : tools.registry().ignored()) {
+      ignore(file, entry, report);
+    }
+  }
+
+  /** Adds a folder to {@code .gitignore} unless it is there in any spelling. */
+  private static void ignore(Path file, String folder, Report report) throws WriteFailure {
     String text;
     try {
       text = Files.readString(file, StandardCharsets.UTF_8);
     } catch (IOException e) {
       throw WriteFailure.notWritable(file);
     }
+    String name = folder.substring(0, folder.length() - 1);
     for (String line : text.split("\n", -1)) {
-      String entry = line.strip();
-      if (entry.equals("secrets/")
-          || entry.equals("secrets")
-          || entry.equals("/secrets/")
-          || entry.equals("/secrets")) {
+      if (List.of(folder, name, "/" + folder, "/" + name).contains(line.strip())) {
         return;
       }
     }
     String separator = text.contains("\r\n") ? "\r\n" : "\n";
-    String appendix =
-        (text.isEmpty() || text.endsWith("\n") ? "" : separator) + "secrets/" + separator;
+    String appendix = (text.isEmpty() || text.endsWith("\n") ? "" : separator) + folder + separator;
     try {
       Files.writeString(file, appendix, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
     } catch (IOException e) {
       throw WriteFailure.notWritable(file);
     }
-    report.added("secrets/ to " + GITIGNORE);
+    report.added(folder + " to " + GITIGNORE);
   }
 
   /** Every registered setting's value as setup leaves it: the given one, else the default. */

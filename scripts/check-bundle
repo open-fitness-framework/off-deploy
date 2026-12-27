@@ -1,6 +1,6 @@
 #!/bin/sh
-# Renders the Compose bundle the way the CLI passes it (base, local, s3 and metrics files) with every
-# variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
+# Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics and check-pack files)
+# with every variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
 # Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
 set -eu
 bundle=$(dirname "$0")/../off-deploy-cli/src/main/resources/bundle
@@ -25,6 +25,9 @@ export OFF_DEPLOY_CADDY_CERTIFICATES=local_certs OFF_DEPLOY_CA_FILE=/run/caddy-c
 export OFF_DEPLOY_WORK_DIR="$work" OFF_DEPLOY_S3_SECRET_REVISION=1
 export S3_ENDPOINT=http://minio:9000 S3_REGION=us-east-1 S3_BUCKET=check S3_ACCESS_KEY_ID=check
 export S3_PATH_STYLE=true
+export OFF_DEPLOY_PACK_SET=check OFF_DEPLOY_PACKS_REVISION=check-1
+export OFF_DEPLOY_PLUGIN_ALLOWLIST=sha-256:check
+export OFF_DEPLOY_ARTIFACT_DIRS=/opt/off-deploy/packs/artifacts/check
 
 render() {
   docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
@@ -37,7 +40,8 @@ render() {
 
 render -f "$bundle/compose.yml"
 render -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.s3.yml" \
-  -f "$bundle/compose.metrics.yml"
+  -f "$bundle/compose.metrics.yml" -f "$bundle/compose.packs.yml" -f "$bundle/compose.plugins.yml" \
+  -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml"
 
 json() {
   docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
@@ -56,7 +60,9 @@ expect() {
 json -f "$bundle/compose.yml" >"$work/domain.json"
 json -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.metrics.yml" \
   >"$work/local.json"
-for config in "$work/domain.json" "$work/local.json"; do
+json -f "$bundle/compose.yml" -f "$bundle/compose.packs.yml" -f "$bundle/compose.plugins.yml" \
+  -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml" >"$work/packs.json"
+for config in "$work/domain.json" "$work/local.json" "$work/packs.json"; do
   expect "$config" "every long-running service has a memory limit and together they stay within 7 GB" \
     '[.services[] | select(.profiles == null)] | all(.mem_limit != null)
       and (map(.mem_limit | tonumber) | add) <= 7000000000'
@@ -73,7 +79,8 @@ for config in "$work/domain.json" "$work/local.json"; do
         and .secrets == null and .tmpfs == null and .networks == null
         and ([.environment | keys[] | select(startswith("OFE_"))]
           - ["OFE_JOB_DIR", "OFE_CHECK_WORKER_MAX_HEAP", "OFE_CHECK_TIMEOUT",
-             "OFE_CHECK_PARALLELISM", "OFE_PLUGIN_DIR", "OFE_PLUGIN_ALLOWLIST"]) == []
+             "OFE_CHECK_PARALLELISM", "OFE_PLUGIN_DIR", "OFE_PLUGIN_ALLOWLIST",
+             "OFE_ARTIFACT_DIRS"]) == []
         and ([.volumes[] | select(.source == "ofe-jobs" and .read_only != true)] | length) == 1)'
   expect "$config" "ofe and runner carry the same revision label" \
     '.services.ofe.labels == .services.runner.labels
@@ -109,4 +116,23 @@ expect "$work/local.json" "with METRICS=on the OFE serves metrics on 9464 in the
 expect "$work/domain.json" "with METRICS=off the OFE has no metrics" \
   '.services.ofe.environment.OFE_METRICS_ENABLED != "true"
     and ([.services[] | select(.networks != null and (.networks | has("metrics")))] | length) == 0'
+expect "$work/packs.json" "ofe and runner get the same check packs, read-only" \
+  '(.services | [.ofe, .runner]
+      | map({environment: (.environment | {OFE_PLUGIN_DIR, OFE_PLUGIN_ALLOWLIST, OFE_ARTIFACT_DIRS}),
+          volumes: [.volumes[] | select(.type == "bind")]})
+      | .[0] == .[1] and (.[0].environment | all(. != null))
+        and (.[0].volumes | length == 2 and all(.read_only == true)))'
+expect "$work/packs.json" "the OVA gets the definitions of the packs, read-only" \
+  '.services.ova.environment.OVA_DEFINITIONS_DIR == "/opt/off-deploy/packs/definitions"
+    and ([.services.ova.volumes[] | select(.target == "/opt/off-deploy/packs/definitions")]
+      | length == 1 and all(.read_only == true))'
+expect "$work/packs.json" "check packs add no service" \
+  "(.services | keys) == $(jq -c '.services | keys' "$work/domain.json")"
+expect "$work/packs.json" "a change of the packs recreates ofe, runner and ova" \
+  '[.services[] | select(.labels["org.open-fitness-framework.off-deploy.packs"] == "check-1")]
+    | length == 3'
+expect "$work/domain.json" "without check packs no pack setting is there" \
+  '[.services[] | .environment // {} | keys[]
+    | select(startswith("OFE_PLUGIN") or . == "OFE_ARTIFACT_DIRS" or . == "OVA_DEFINITIONS_DIR")]
+    == []'
 echo "bundle ok"

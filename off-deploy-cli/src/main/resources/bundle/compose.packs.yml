@@ -1,0 +1,13 @@
+# Added by the CLI for a stack with check packs (PROJ-9). The label names the set of packs and the
+# state of its directory, so that ofe, runner and ova are recreated together whenever the installed
+# packs change or their files were rebuilt.
+x-packs: &packs
+  org.open-fitness-framework.off-deploy.packs: ${OFF_DEPLOY_PACKS_REVISION:?the CLI passes the revision of the packs}
+
+services:
+  ofe:
+    labels: *packs
+  runner:
+    labels: *packs
+  ova:
+    labels: *packs

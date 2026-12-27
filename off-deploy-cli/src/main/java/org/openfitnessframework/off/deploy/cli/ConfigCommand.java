@@ -19,6 +19,7 @@ final class ConfigCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
+    stack.use(packs(stack, environment).view());
     return stack.config();
   }
 }

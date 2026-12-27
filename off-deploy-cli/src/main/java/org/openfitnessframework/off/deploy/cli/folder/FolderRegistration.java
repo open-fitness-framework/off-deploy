@@ -45,6 +45,24 @@ public interface FolderRegistration {
   }
 
   /**
+   * The operator's files {@code setup} creates when they are missing and never changes.
+   *
+   * @return the content by file name
+   */
+  default java.util.Map<String, String> files() {
+    return java.util.Map.of();
+  }
+
+  /**
+   * The feature's folders that never go into git.
+   *
+   * @return entries for {@code .gitignore}, such as {@code packs/}
+   */
+  default List<String> ignored() {
+    return List.of();
+  }
+
+  /**
    * What the feature adds to the folder in {@code setup} after the secrets and accounts file.
    *
    * @return the steps, in order

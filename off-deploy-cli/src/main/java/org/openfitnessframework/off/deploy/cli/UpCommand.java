@@ -32,8 +32,11 @@ import picocli.CommandLine.Option;
       "The first up that starts the OFE records its issuer and signing key in ofe-issuer.yaml;"
           + " later runs refuse another issuer or key. Without that record, a signing key of"
           + " another issuer is moved to secrets/ofe-signing-key.replaced-<time> and replaced.",
-      "Exit codes: 0 ready, 1 a migration failed or a service is not ready in time, 2 invalid"
-          + " settings or a port in use, 4 Docker or a registry unreachable."
+      "Applies the check packs of packs.yaml: downloads and verifies missing ones first and"
+          + " publishes new ones to the OFC once the stack is ready.",
+      "Exit codes: 0 ready, 1 a migration failed, a service is not ready in time or a check pack"
+          + " cannot be used, 2 invalid settings or a port in use, 4 Docker, a registry or GitHub"
+          + " unreachable."
     })
 final class UpCommand extends StackCommand {
 
@@ -44,10 +47,19 @@ final class UpCommand extends StackCommand {
               + " default 5m.")
   @Nullable String timeout;
 
-  private Duration wait = Duration.ofMinutes(5);
+  /** How long the commands wait for readiness without {@code --timeout}. */
+  static final Duration DEFAULT_WAIT = Duration.ofMinutes(5);
+
+  private Duration wait = DEFAULT_WAIT;
 
   UpCommand(CliContext context) {
     super(context);
+  }
+
+  static String timeoutProblem(String value) {
+    return "--timeout is "
+        + value
+        + ", but it must be a duration such as PT5M, 300s or 5m. Fix --timeout";
   }
 
   static @Nullable Duration parse(String value) {
@@ -65,15 +77,16 @@ final class UpCommand extends StackCommand {
   }
 
   @Override
+  boolean locks() {
+    return true;
+  }
+
+  @Override
   int before() {
     if (timeout != null) {
       Duration parsed = parse(timeout);
       if (parsed == null || parsed.isZero()) {
-        error(
-            "USAGE",
-            "--timeout is "
-                + timeout
-                + ", but it must be a duration such as PT5M, 300s or 5m. Fix --timeout");
+        error("USAGE", timeoutProblem(timeout));
         return report();
       }
       wait = parsed;
@@ -90,7 +103,7 @@ final class UpCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
-    return stack.up(wait, this::recordIssuer);
+    return packs(stack, environment).up(wait, this::recordIssuer);
   }
 
   /**

@@ -19,6 +19,7 @@ import picocli.CommandLine.Command;
       CaCommand.class,
       ConfigCommand.class,
       SecretCommand.class,
+      PackCommand.class,
       TokenCommand.class,
       ClientCommand.class,
       WrapperCommand.class
