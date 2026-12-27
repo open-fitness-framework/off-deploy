@@ -155,7 +155,8 @@ services:
     logging: *logging
 
   # Local mode: copies the root certificate of the proxy's internal CA (never its key) into the
-  # volume caddy-ca, which the token server trusts for jwks-published and the OFE for the OFC.
+  # volume caddy-ca, which the token server trusts for jwks-published, the OFE for the OFC, and the
+  # OFC and the OVA for the OFE's issuer keys.
   ca-export:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["steps"]
@@ -321,7 +322,8 @@ services:
       OFC_GATEWAY_AUDIENCE: ${OFF_DEPLOY_AUDIENCE_OFC:?the CLI passes the OFC's audience}
       OFC_GATEWAY_JWKS_URL: http://token-server:8080/.well-known/jwks.json
       OFC_GATEWAY_PUBLISHER_LABEL_CLAIM: label
-      OFC_FETCH_ALLOWED_HOSTS: token-server
+      # The OFE's issuer keys are read at its issuer URI, i.e. through the proxy at a private address
+      OFC_FETCH_ALLOWED_HOSTS: token-server,${OFF_DEPLOY_HOST_OFE:?the CLI passes the OFE's host name}
       OFC_METRICS_ENABLED: "false"
     # The operator details that are set (OPERATOR_NAME and so on); an empty one is left out
     env_file:
@@ -350,7 +352,8 @@ services:
       OVA_GATEWAY_AUDIENCE: ${OFF_DEPLOY_AUDIENCE_OVA:?the CLI passes the OVA's audience}
       OVA_GATEWAY_JWKS_URL: http://token-server:8080/.well-known/jwks.json
       OVA_OFC_BASE_URL: http://ofc:8080/
-      OVA_FETCH_ALLOWED_HOSTS: token-server,ofc
+      # The OFE's issuer keys are read at its issuer URI, i.e. through the proxy at a private address
+      OVA_FETCH_ALLOWED_HOSTS: token-server,ofc,${OFF_DEPLOY_HOST_OFE:?the CLI passes the OFE's host name}
       OVA_METRICS_ENABLED: "false"
     secrets:
       - ova-db-password

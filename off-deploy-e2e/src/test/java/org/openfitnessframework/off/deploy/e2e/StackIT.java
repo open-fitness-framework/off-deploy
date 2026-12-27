@@ -3,6 +3,13 @@ package org.openfitnessframework.off.deploy.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.ECKey;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -68,6 +75,7 @@ class StackIT {
   private static String publisherSecret = "";
   private static String evaluatorSecret = "";
   private static String submitterSecret = "";
+  private static String policyAdminSecret = "";
   private static String definitionLocation = "";
   private static byte[] definitionBody = new byte[0];
 
@@ -347,6 +355,10 @@ class StackIT {
     Result submitter = offDeploy("client", "add", "submitter", "--roles", "ofe:submit", "--json");
     assertThat(submitter.code()).as(submitter.toString()).isZero();
     submitterSecret = JSON.readTree(submitter.out()).path("clientSecret").asString();
+    Result policyAdmin =
+        offDeploy("client", "add", "policy-admin", "--roles", "ova:policy-admin", "--json");
+    assertThat(policyAdmin.code()).as(policyAdmin.toString()).isZero();
+    policyAdminSecret = JSON.readTree(policyAdmin.out()).path("clientSecret").asString();
 
     // AC-27: the pinned images are on the host first, then up is timed from start to exit
     Result config = offDeploy("config");
@@ -774,6 +786,77 @@ class StackIT {
         .contains("token_refreshed")
         .doesNotContain(token)
         .doesNotContain(secret);
+  }
+
+  // The OFC and the OVA fetch the OFE's issuer keys at its issuer URI, i.e. through the proxy at a
+  // private address and, in local mode, with a certificate of the internal CA
+
+  @Test
+  @Order(4)
+  void theOfcAcceptsAReportSignedWithTheOfesIssuerKey() throws Exception {
+    ECKey key = ECKey.parse(readAsRoot(FOLDER, "secrets/ofe-signing-key"));
+    String id = OFE + "/reports/e2e-issuer-keys";
+    String payload;
+    try (InputStream in = StackIT.class.getResourceAsStream("/stack/fitness-report.json")) {
+      assertThat(in).isNotNull();
+      payload =
+          new String(in.readAllBytes(), StandardCharsets.UTF_8)
+              .replace("$ISSUER", OFE + "/")
+              .replace("$ID", id);
+    }
+    JWSObject jws =
+        new JWSObject(
+            new JWSHeader.Builder(JWSAlgorithm.ES256)
+                .type(new JOSEObjectType("vc+jwt"))
+                .contentType("vc")
+                .keyID(key.getKeyID())
+                .build(),
+            new Payload(payload));
+    jws.sign(new ECDSASigner(key));
+    Path report = WORK.resolve("report.jwt");
+    Files.writeString(report, jws.serialize(), StandardCharsets.US_ASCII);
+
+    Http published =
+        curl(
+            "POST",
+            OFC + "/v1/reports",
+            report,
+            "Content-Type: application/vc+jwt",
+            "Authorization: Bearer " + token("publisher", publisherSecret, "ofc"));
+    assertThat(published.status()).as(published.text()).isEqualTo(201);
+    JsonNode stored = JSON.readTree(published.body()).path("report");
+    assertThat(stored.path("id").asString()).isEqualTo(id);
+    assertThat(stored.path("issuer").asString()).isEqualTo(OFE + "/");
+    assertThat(stored.path("kid").asString()).isEqualTo(key.getKeyID());
+  }
+
+  @Test
+  @Order(4)
+  void theOvaDraftsAPolicyWithTheOfesIssuerKeys() throws Exception {
+    String kid = ECKey.parse(readAsRoot(FOLDER, "secrets/ofe-signing-key")).getKeyID();
+    Path request = WORK.resolve("draft.json");
+    Files.writeString(
+        request,
+        """
+        {"id": "https://policies.example/e2e", "version": "1", "trustedIssuers": [
+          {"issuer": "%s/", "keys": {"from": "jwks"}, "allowedDefinitions": [
+            {"id": "https://defs.example/e2e", "digest": {"algorithm": "sha-256", "value": "%s"}}
+          ]}
+        ]}
+        """
+            .formatted(OFE, sha256(new byte[0])));
+
+    Http draft =
+        curl(
+            "POST",
+            OVA + "/v1/policies/drafts",
+            request,
+            "Content-Type: application/json",
+            "Authorization: Bearer " + token("policy-admin", policyAdminSecret, "ova"));
+    assertThat(draft.status()).as(draft.text()).isEqualTo(200);
+    JsonNode issuer = JSON.readTree(draft.body()).path("policy").path("trustedIssuers").path(0);
+    assertThat(issuer.path("issuer").asString()).isEqualTo(OFE + "/");
+    assertThat(issuer.path("keys").path(0).path("id").asString()).isEqualTo(kid);
   }
 
   // AC-5, AC-15, AC-20
