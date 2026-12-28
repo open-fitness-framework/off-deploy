@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.5.0/schema/release.schema.json",
+  "name": "off-deploy",
+  "java": ["21", "25"],
+  "jars": [
+    "off-deploy-token/target/off-deploy-token-{version}.jar",
+    "off-deploy-cli/target/off-deploy-cli-{version}.jar",
+    "off-deploy-cli/target/off-deploy-cli-{version}-all.jar"
+  ],
+  "image": {
+    "name": "ghcr.io/open-fitness-framework/off-deploy",
+    "platforms": ["linux/amd64"],
+    "test": "./mvnw -B -q -DskipTests -DskipITs install && scripts/release/test-image \"$IMAGE\" \"$VERSION\" \"$COMMIT\""
+  },
+  "assets": ["cp scripts/off-deploy \"$ASSETS/off-deploy\""],
+  "snapshot": { "message": "chore(PROJ-19): prepare the next development version {next}" }
+}

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Tests exactly the image a release run will publish (PROJ-19, AC-2, AC-3 and AC-8).
+#
+#   scripts/release/test-image <image reference with digest> <version> <commit>
+#
+# Called by the release component as image.test (.factory/release.json), after an install of the
+# modules, in a job whose own registry listens on localhost:5000. Runs the same tests as the delivery
+# pipeline (the "e2e" command of .factory/setup.json) as a release run. The test environment starts
+# without its registry: the tests push to the job's, on the same port.
+# Needs Docker with Compose, a JDK, curl and jq. The component has checked the image's labels before.
+set -euo pipefail
+
+if [ $# -ne 3 ]; then
+  echo "usage: $0 <image reference> <version> <commit>" >&2
+  exit 2
+fi
+export IMAGE=$1
+version=$2
+commit=$3
+cd "$(dirname "$0")/../.."
+export BASE_URL=http://localhost:8080
+# PROJ-12, AC-10: a release run needs the origin check of the real check pack
+export OFF_DEPLOY_E2E_RELEASE_RUN=true
+work=$(mktemp -d)
+
+error() {
+  echo "ERROR: $1" >&2
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::error::$1" >&2; fi
+  exit 1
+}
+
+dc() { docker compose -p off-deploy-release-test -f deploy/compose.test.yml "$@"; }
+
+cleanup() {
+  local code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "== logs of the test environment" >&2
+    dc logs --no-color --tail 200 >&2 || true
+  fi
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$work"
+  exit "$code"
+}
+trap cleanup EXIT
+
+echo "== image $IMAGE (version $version, commit $commit)" >&2
+docker pull -q "$IMAGE" >/dev/null
+answer=$(docker run --rm "$IMAGE" version)
+[ "$answer" = "off-deploy $version (commit $commit)" ] \
+  || error "off-deploy version prints \"$answer\", expected version $version and commit $commit"
+docker run --rm "$IMAGE" wrapper >"$work/off-deploy"
+cmp "$work/off-deploy" scripts/off-deploy \
+  || error "off-deploy wrapper does not print scripts/off-deploy, which the release attaches"
+
+echo "== test environment" >&2
+dc up -d --scale registry=0
+for path in livez readyz; do
+  answered=false
+  for _ in $(seq 1 90); do
+    if curl -fsS -m 5 -o /dev/null "$BASE_URL/$path" 2>/dev/null; then
+      answered=true
+      break
+    fi
+    sleep 2
+  done
+  [ "$answered" = true ] || error "/$path did not answer 200"
+done
+curl -sS -m 10 -H "Authorization: Bearer $(cat deploy/test/health-token)" "$BASE_URL/health" >"$work/health"
+jq -e --arg version "$version" --arg commit "$commit" '.version == $version and .commit == $commit' \
+  "$work/health" >/dev/null || error "/health does not show version $version and commit $commit: $(cat "$work/health")"
+
+echo "== tests with the whole stack" >&2
+bash -euo pipefail -c "$(jq -er .e2e .factory/setup.json)" >&2
+echo "== image $IMAGE passed" >&2
