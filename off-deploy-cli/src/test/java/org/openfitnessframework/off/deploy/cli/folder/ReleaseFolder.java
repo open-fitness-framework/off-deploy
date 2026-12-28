@@ -10,9 +10,10 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * Writes the test data {@code previous-release/}: the deployment folder this release's {@code setup}
- * makes, without its secrets (PROJ-19, AC-13). Called by {@code scripts/release/prepare.py} with the
- * version and the target folder; {@link CompatibilityTest} checks the result with every later build.
+ * Writes the test data {@code previous-release/}: the deployment folder this release's {@code
+ * setup} makes, without its secrets (PROJ-19, AC-13). Called by {@code scripts/release/prepare.py}
+ * with the version and the target folder; {@link CompatibilityTest} checks the result with every
+ * later build.
  */
 public final class ReleaseFolder {
 
