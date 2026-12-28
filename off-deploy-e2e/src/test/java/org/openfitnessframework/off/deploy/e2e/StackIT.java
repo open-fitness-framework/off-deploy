@@ -9,7 +9,10 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -27,6 +30,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -58,7 +63,7 @@ class StackIT {
   private static final String AUTH = "https://auth.localhost:" + HTTPS;
   private static final String OFE = "https://ofe.localhost:" + HTTPS;
 
-  /** The ids of the definitions the OFE 0.3.0 ships and publishes to the OFC at every start. */
+  /** The ids of the definitions the OFE ships and publishes to the OFC at every start. */
   private static final List<String> OFE_DEFINITIONS =
       List.of(
           "https://open-fitness-framework.org/defs/attribute-completeness/1.0",
@@ -245,8 +250,7 @@ class StackIT {
     Path env = FOLDER.resolve(".env");
     String text = Files.readString(env, StandardCharsets.UTF_8);
     String line = name + "=" + value;
-    String replaced =
-        text.replaceAll("(?m)^" + name + "=.*$", java.util.regex.Matcher.quoteReplacement(line));
+    String replaced = text.replaceAll("(?m)^" + name + "=.*$", Matcher.quoteReplacement(line));
     Files.writeString(
         env, replaced.equals(text) && !text.contains(line) ? text + line + "\n" : replaced);
   }
@@ -391,8 +395,10 @@ class StackIT {
             "https://ova.localhost:18443/",
             "https://auth.localhost:18443/token",
             "Engine         https://ofe.localhost:18443/",
-            "job API not available in local mode yet: the OFE cannot verify the token server's"
-                + " keys");
+            // PROJ-8 AC-9
+            "reports of this stack are for trying OFF out only, because their issuer"
+                + " https://ofe.localhost:18443/ cannot be reached from other machines")
+        .doesNotContain("job API");
 
     // PROJ-7 AC-9: the issuer and kid are recorded in the folder before the OFE's first start
     assertThat(up.err()).contains("Recorded the OFE's issuer");
@@ -629,24 +635,35 @@ class StackIT {
     assertThat(other.code()).as(other.toString()).isNotZero();
   }
 
-  // PROJ-7 AC-5: the OFE's own 503 for a valid token, passed through unchanged
+  // PROJ-8 AC-2, AC-3, AC-8, EC-3: the bundle as shipped, without the test's data server
 
   @Test
   @Order(4)
-  void aJobIsRefusedByTheOfeUntilItCanVerifyTheGatewayKeys() throws Exception {
+  void theOfeRefusesForeignTokensAndPrivateAddresses() throws Exception {
+    assertThat(variable("ofe", "OFE_GATEWAY_CA_FILE")).isEqualTo("/run/caddy-ca/root.crt");
+    assertThat(inspect("ofe", "{{json .Config.Env}}")).doesNotContain("OFE_DOWNLOAD_");
+
+    // the proxy's private address; on another port than 443 the OFE refuses the order at once
+    String url = "https://ofc.localhost/data.csv";
+    String order = order("{\"url\": \"" + url + "\"}");
+    assertThat(submit(order, null).status()).isEqualTo(401);
+    assertThat(submit(order, token("publisher", publisherSecret, "ofc")).status()).isEqualTo(401);
     String token = token("submitter", submitterSecret, "ofe");
-    Path body = WORK.resolve("job.json");
-    Files.writeString(body, "{}");
-    Http job =
-        curl(
-            "POST",
-            OFE + "/v1/jobs",
-            body,
-            "Content-Type: application/json",
-            "Authorization: Bearer " + token);
-    Files.delete(body);
-    assertThat(job.status()).as(job.text()).isEqualTo(503);
-    assertThat(job.text()).contains("GATEWAY_JWKS_UNAVAILABLE");
+    Http jobs = curl("GET", OFE + "/v1/jobs", null, "Authorization: Bearer " + token);
+    assertThat(jobs.status()).as(jobs.text()).isEqualTo(200);
+    // every account here belongs to STACK_ORG, so a job of the publisher would be listed too
+    assertThat(JSON.readTree(jobs.body()).path("jobs").size()).as(jobs.text()).isZero();
+
+    Http file = submit(order("{\"path\": \"/etc/hostname\"}"), token);
+    assertThat(file.status()).as(file.text()).isBetween(400, 499);
+    Http plain = submit(order("{\"url\": \"http://ofc.localhost/data.csv\"}"), token);
+    assertThat(plain.status()).as(plain.text()).isBetween(400, 499);
+
+    Http blocked = submit(order, token);
+    assertThat(blocked.status()).as(blocked.text()).isEqualTo(202);
+    JsonNode job = awaitJob(String.valueOf(blocked.header("Location")), token);
+    assertThat(job.path("status").asString()).as(job.toString()).isEqualTo("failed");
+    assertThat(job.toString()).contains("DOWNLOAD_BLOCKED");
   }
 
   // PROJ-7 AC-6: the runner's hardening as Docker runs it
@@ -764,8 +781,11 @@ class StackIT {
           .as(component + " " + ofe)
           .isEqualTo("up");
     }
-    assertThat(checks.path("gateway-jwks").path("status").asString()).isEqualTo("down");
-    assertThat(ofe.path("status").asString()).isEqualTo("degraded");
+    // PROJ-8 AC-10: the OFE is fully up with the bundle as shipped (ofeStatus checks the exit code)
+    assertThat(checks.path("gateway-jwks").path("status").asString())
+        .as(ofe.toString())
+        .isEqualTo("up");
+    assertThat(ofe.path("status").asString()).as(ofe.toString()).isEqualTo("up");
     for (String id : OFE_DEFINITIONS) {
       Http listed =
           curl(
@@ -860,10 +880,124 @@ class StackIT {
     assertThat(issuer.path("keys").path(0).path("id").asString()).isEqualTo(kid);
   }
 
-  // AC-5, AC-15, AC-20
+  // PROJ-8 AC-5, AC-6, AC-7: from the token to the published report
 
   @Test
   @Order(5)
+  void aJobRunsFromTheTokenToTheReportInTheCatalogue() throws Exception {
+    Path override = FOLDER.resolve("compose.override.yml");
+    Files.writeString(
+        override,
+        SampleServer.create(WORK.resolve("sample"), inspect("proxy", "{{.Config.Image}}")));
+    Result up = offDeploy("up");
+    assertThat(up.code()).as(up.toString()).isZero();
+
+    // AC-5: right after up, with a token from the stack
+    String token = token("submitter", submitterSecret, "ofe");
+    long submittedAt = System.nanoTime();
+    Http submitted = submit(order("{\"url\": \"" + SampleServer.URL + "\"}"), token);
+    assertThat(submitted.status()).as(submitted.text()).isEqualTo(202);
+    String location = String.valueOf(submitted.header("Location"));
+    assertThat(location).startsWith(OFE + "/v1/jobs/");
+
+    // AC-6
+    JsonNode job = awaitJob(location, token);
+    Duration took = Duration.ofNanos(System.nanoTime() - submittedAt);
+    System.out.println("PROJ-8 AC-6: the job took " + took.toMillis() + " ms");
+    assertThat(job.path("status").asString()).as(job.toString()).isEqualTo("succeeded");
+    assertThat(took).isLessThanOrEqualTo(Duration.ofMinutes(2));
+    long succeededAt = System.nanoTime();
+    Http report = curl("GET", location + "/report", null, "Authorization: Bearer " + token);
+    assertThat(report.status()).as(report.text()).isEqualTo(200);
+    JWSObject jws = JWSObject.parse(report.text());
+    JWKSet keys = JWKSet.parse(curl("GET", OFE + "/.well-known/jwks.json", null).text());
+    JWK key = java.util.Objects.requireNonNull(keys.getKeyByKeyId(jws.getHeader().getKeyID()));
+    assertThat(jws.verify(new ECDSAVerifier(key.toECKey()))).isTrue();
+    JsonNode credential = JSON.readTree(jws.getPayload().toBytes());
+    assertThat(credential.path("issuer").asString()).isEqualTo(OFE + "/");
+    JsonNode assertion =
+        credential.path("credentialSubject").path("offReport").path("assertions").path(0);
+    assertThat(assertion.path("details").path("presentRecords").asString())
+        .as(credential.toString())
+        .isEqualTo("3");
+
+    // AC-7: listed without a token, and byte for byte the same
+    String digest = sha256(report.body());
+    String search =
+        OFC + "/v1/reports?issuer=" + java.net.URLEncoder.encode(OFE + "/", StandardCharsets.UTF_8);
+    Http listed = curl("GET", search, null);
+    while (!listed.text().contains(digest)
+        && System.nanoTime() - succeededAt < Duration.ofMinutes(1).toNanos()) {
+      Thread.sleep(1000);
+      listed = curl("GET", search, null);
+    }
+    assertThat(listed.status()).as(listed.text()).isEqualTo(200);
+    assertThat(listed.text()).contains(digest);
+    System.out.println(
+        "PROJ-8 AC-7: the report was listed after "
+            + Duration.ofNanos(System.nanoTime() - succeededAt).toMillis()
+            + " ms");
+    Http stored = curl("GET", OFC + "/artifacts/sha256/" + digest, null);
+    assertThat(stored.status()).isEqualTo(200);
+    assertThat(stored.body()).isEqualTo(report.body());
+
+    // the next up goes back to the bundle as shipped and removes the data server
+    Files.delete(override);
+  }
+
+  /** An order for the OFE's built-in completeness check of the attribute {@code name}. */
+  private static String order(String location) throws Exception {
+    String definition = OFE_DEFINITIONS.get(0);
+    Result checks = docker("exec", containerOf("ofe"), "ofe", "checks", "list");
+    assertThat(checks.code()).as(checks.toString()).isZero();
+    Matcher digest =
+        Pattern.compile(Pattern.quote(definition) + "\\s+sha-256\\s+([0-9a-f]{64})")
+            .matcher(checks.out());
+    assertThat(digest.find()).as(checks.toString()).isTrue();
+    return """
+    {"format": "https://open-fitness-framework.org/ofe/order/v1",
+     "snapshot": {"assetId": "https://data.example/roads",
+       "representationId": "https://data.example/roads/csv",
+       "snapshotId": "https://data.example/roads/snapshots/1",
+       "location": %s},
+     "statements": [{"id": "names",
+       "definition": {"id": "%s", "digest": {"algorithm": "sha-256", "value": "%s"}},
+       "parameters": {"attribute": "name"}}]}
+    """
+        .formatted(location, definition, digest.group(1));
+  }
+
+  private static Http submit(String order, @Nullable String token) throws Exception {
+    Path body = Files.createTempFile(WORK, "order", ".json");
+    Files.writeString(body, order);
+    List<String> headers = new ArrayList<>(List.of("Content-Type: application/json"));
+    if (token != null) {
+      headers.add("Authorization: Bearer " + token);
+    }
+    Http answer = curl("POST", OFE + "/v1/jobs", body, headers.toArray(String[]::new));
+    Files.delete(body);
+    return answer;
+  }
+
+  /** The job once it has ended, or as it is after 2 minutes. */
+  private static JsonNode awaitJob(String location, String token) throws Exception {
+    long start = System.nanoTime();
+    while (true) {
+      Http answer = curl("GET", location, null, "Authorization: Bearer " + token);
+      assertThat(answer.status()).as(answer.text()).isEqualTo(200);
+      JsonNode job = JSON.readTree(answer.body());
+      if (Set.of("succeeded", "failed").contains(job.path("status").asString())
+          || System.nanoTime() - start > Duration.ofMinutes(2).toNanos()) {
+        return job;
+      }
+      Thread.sleep(500);
+    }
+  }
+
+  // AC-5, AC-15, AC-20
+
+  @Test
+  @Order(6)
   void aSecondUpChangesNothingAndDataSurvivesDown() throws Exception {
     String started = inspect("ofc", "{{.State.StartedAt}}");
     Result again = offDeploy("up");
@@ -883,6 +1017,7 @@ class StackIT {
     assertThat(curl("GET", OFE + "/livez", null).status()).isEqualTo(200);
     assertThat(record()).contains("issuer: \"" + OFE + "/\"");
 
+    String issuerKeys = curl("GET", OFE + "/.well-known/jwks.json", null).text();
     Result down = offDeploy("down");
     assertThat(down.code()).as(down.toString()).isZero();
     assertThat(containerOf("ofc")).isEmpty();
@@ -895,8 +1030,27 @@ class StackIT {
             STACK + "_ofe-data",
             STACK + "_ofe-keys");
 
+    // PROJ-8 EC-1: without caddy-data the next up makes a new internal CA, which the OFE trusts
+    String oldCa = Files.readString(WORK.resolve("ca.pem"));
+    Result removed = docker("volume", "rm", STACK + "_caddy-data");
+    assertThat(removed.code()).as(removed.toString()).isZero();
+
     Result up = offDeploy("up");
     assertThat(up.code()).as(up.toString()).isZero();
+    Result ca = offDeploy("ca");
+    assertThat(ca.code()).as(ca.toString()).isZero();
+    assertThat(ca.out()).isNotEqualTo(oldCa);
+    Files.writeString(WORK.resolve("ca.pem"), ca.out());
+    assertThat(ofeStatus().path("checks").path("gateway-jwks").path("status").asString())
+        .isEqualTo("up");
+    Http jobs =
+        curl(
+            "GET",
+            OFE + "/v1/jobs",
+            null,
+            "Authorization: Bearer " + token("submitter", submitterSecret, "ofe"));
+    assertThat(jobs.status()).as(jobs.text()).isEqualTo(200);
+    assertThat(curl("GET", OFE + "/.well-known/jwks.json", null).text()).isEqualTo(issuerKeys);
     Http stored = curl("GET", OFC + "/artifacts/sha256/" + sha256(definitionBody), null);
     assertThat(stored.status()).isEqualTo(200);
     assertThat(stored.body()).isEqualTo(definitionBody);
@@ -905,7 +1059,7 @@ class StackIT {
   // PROJ-9: AC-8, AC-9, AC-10, AC-12, AC-14, AC-16, AC-19, AC-22, AC-27, AC-28, EC-4
 
   @Test
-  @Order(6)
+  @Order(7)
   void aCheckPackIsInstalledRolledBackRebuiltAndRemoved() throws Exception {
     Map<String, byte[]> files = CheckPacks.download();
     CheckPacks.Released released = CheckPacks.packs(files);
@@ -1142,7 +1296,7 @@ class StackIT {
   // AC-26
 
   @Test
-  @Order(7)
+  @Order(8)
   void metricsAreServedOnTheInternalNetworkOnly() throws Exception {
     setEnv("METRICS", "on");
     Result up = offDeploy("up");
@@ -1178,7 +1332,7 @@ class StackIT {
   // AC-16, AC-17, AC-18, AC-19
 
   @Test
-  @Order(8)
+  @Order(9)
   void s3StoresArtifactsInTheBucketWithTheSecretSetByTheOperator() throws Exception {
     Files.writeString(
         FOLDER.resolve("compose.override.yml"),
@@ -1317,7 +1471,7 @@ class StackIT {
   // AC-6, AC-7
 
   @Test
-  @Order(9)
+  @Order(10)
   void aFailedMigrationOrATimeoutIsNamed() throws Exception {
     Result slow = offDeploy("up", "--timeout", "1s");
     // the stack is already running and ready: a short timeout is enough
