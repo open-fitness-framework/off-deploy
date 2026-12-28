@@ -19,4 +19,4 @@ Every CI run installs the real check pack from GitHub. An outage at GitHub says 
 
 ## Check
 - `git grep -n OFF_DEPLOY_E2E_RELEASE_RUN -- off-deploy-e2e` finds the constant in `QuickStart`, which `StackIT` reads.
-- Once a release workflow exists, `git grep -n OFF_DEPLOY_E2E_RELEASE_RUN -- .github` finds it there.
+- `git grep -n OFF_DEPLOY_E2E_RELEASE_RUN -- .github scripts/release` finds it in the release workflow's description and, exported, in `scripts/release/test-image` (PROJ-19).

@@ -2,7 +2,7 @@
 
 > Decided with `/init` on 2026-12-11. The Software Factory reads this file before every architecture, build and QA phase and follows it.
 
-- **Language / runtime:** Java, minimum version 21 (`maven.compiler.release=21`); CI also tests on Java 25. The Compose bundle is YAML and Caddyfile, the host wrapper a short POSIX shell script.
+- **Language / runtime:** Java, minimum version 21 (`maven.compiler.release=21`); CI also tests on Java 25. The Compose bundle is YAML and Caddyfile, the host wrapper a short POSIX shell script. The release scripts (`scripts/release/`) are Python 3.12 with the standard library only; they run on a maintainer's machine and in the release workflow, never at an operator's.
 - **Framework:** multi-module Maven build (parent `off-deploy-parent`); the token server's HTTP endpoints on **Javalin 7** (Jetty 12, virtual threads) with Jackson 3; the operator CLI on **picocli**.
 - **UI:** none. An operator CLI (`off-deploy`), the token server's HTTP API (JWKS, client-credentials token endpoint, health) and the Compose bundle. The stack's only web pages are the OFC's own. All user-facing text is English, no i18n.
 - **Data storage:** no database of its own. The token server reads files from the deployment folder: `accounts.yaml` (accounts, roles, `sub`/`org`, label) and, under `secrets/`, its signing keys and the SHA-256 hashes of client secrets; it reloads them on change. The stack's PostgreSQL instance belongs to the OFC and the OVA.
@@ -27,8 +27,8 @@
 - **Quality:** as the `java-maven` stack pack: Spotless with google-java-format, Error Prone + NullAway (JSpecify mode), `-Xlint:all -Werror`, JaCoCo gates (target ≥ 90 % line and ≥ 85 % branch for `off-deploy-token`, ≥ 80 % / 70 % for `off-deploy-cli`), reproducible JARs; actionlint; hadolint for the `Dockerfile` (from PROJ-2); shellcheck for the wrapper script.
 - **Package manager / build:** Maven via the Maven Wrapper (`./mvnw`), versions of all libraries and plugins as properties in the parent POM. `.java-version` (`21`) equal to `maven.compiler.release`, enforced.
 - **Image:** `Dockerfile` in the repo root: Eclipse Temurin 21 JRE pinned by digest, non-root user `off-deploy` 10001, build arguments `GIT_COMMIT` and `APP_VERSION`. Default command `off-deploy token serve`; every CLI command runs from the same image. Published as `ghcr.io/open-fitness-framework/off-deploy` for `linux/amd64` (tags `X.Y.Z` and `X.Y`, never `latest`). The image is the release: it carries the Compose bundle, so a deployment folder references one tag and digest.
-- **Dependency updates:** Dependabot (Maven, GitHub Actions, Docker, and the pinned service images in the bundle; PROJ-19). A new service version must pass the stack end-to-end test before it becomes a release. Tools that the `Dockerfile` pins by checksum are updated by hand.
-- **Hosting:** none in this project (see `docs/operations.md`). Delivered as the OCI image on GHCR, released with the release component of factory-pipelines.
+- **Dependency updates:** Dependabot, weekly (Maven, GitHub Actions, Docker, and the images in the bundle and the test environment; `.github/dependabot.yml`, PROJ-19). A new service version must pass the stack end-to-end test before it becomes a release. Tools that the `Dockerfile` pins by checksum are updated by hand.
+- **Hosting:** none in this project (see `docs/operations.md`). Delivered as the OCI image on GHCR, released with the release component of factory-pipelines (`.github/workflows/release.yml`, runbook in `docs/operations.md`).
 - **License:** Apache License 2.0.
 - **Stack packs:** `java-maven`.
 
