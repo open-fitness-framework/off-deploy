@@ -37,7 +37,16 @@ public final class Stack {
 
   /** The services {@code logs} accepts. */
   public static final List<String> LOG_SERVICES =
-      List.of("proxy", "postgres", "ofe", "runner", "token-refresh", "ofc", "ova", "token-server");
+      List.of(
+          "proxy",
+          "postgres",
+          "ofe",
+          "runner",
+          "token-refresh",
+          "ofc",
+          "ova",
+          "token-server",
+          "backup");
 
   /** The services whose container's health counts for readiness, without an HTTP probe. */
   static final List<String> CONTAINERS = List.of("proxy", "postgres", "runner", "token-refresh");
@@ -179,6 +188,17 @@ public final class Stack {
 
   private ProcessRunner.Result run(Duration timeout, String... arguments) {
     return tools.commands().run(compose(arguments), environment.variables(), timeout);
+  }
+
+  /**
+   * Runs a Compose command for this folder and collects its output.
+   *
+   * @param timeout how long it may run
+   * @param arguments the Compose command and its arguments
+   * @return the outcome
+   */
+  public ProcessRunner.Result compose(Duration timeout, String... arguments) {
+    return run(timeout, arguments);
   }
 
   private ProcessRunner.Result docker(Duration timeout, String... arguments) {
@@ -521,6 +541,93 @@ public final class Stack {
   }
 
   /**
+   * The services of the stack with a running or restarting container, the containers of single
+   * steps included.
+   *
+   * @return their names, sorted; null if Docker does not say
+   */
+  public @Nullable List<String> activeServices() {
+    ProcessRunner.Result listed =
+        docker(
+            SHORT,
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=" + environment.project(),
+            "--format",
+            "{{.Label \"com.docker.compose.service\"}}");
+    return listed.exitCode() != 0
+        ? null
+        : listed
+            .out()
+            .lines()
+            .map(String::strip)
+            .filter(l -> !l.isEmpty())
+            .sorted()
+            .distinct()
+            .toList();
+  }
+
+  /**
+   * Whether a service's container runs.
+   *
+   * @param service the service
+   * @return true if it runs
+   */
+  public boolean serviceRuns(String service) {
+    ServiceState state = states().get(service);
+    return state != null && state.running();
+  }
+
+  /**
+   * Removes volumes of the stopped stack; one that does not exist is no error.
+   *
+   * @param names their names in the bundle
+   */
+  public void removeVolumes(List<String> names) {
+    List<String> arguments = new ArrayList<>(List.of("volume", "rm", "--force"));
+    names.forEach(name -> arguments.add(environment.project() + "_" + name));
+    docker(SHORT, arguments.toArray(String[]::new));
+  }
+
+  /**
+   * Whether a folder exists on the host, which the CLI's container does not see.
+   *
+   * @param path the absolute path, without commas and quotes
+   * @return true or false; null if Docker does not say
+   */
+  public @Nullable Boolean hostFolderExists(String path) {
+    String image;
+    try {
+      DockerHost.SelfImage self = folderTools.docker().self();
+      if (self == null) {
+        return null;
+      }
+      image = self.id();
+    } catch (DockerHost.DockerException e) {
+      return null;
+    }
+    ProcessRunner.Result probe =
+        docker(
+            SHORT,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--mount",
+            "type=bind,source=" + path + ",target=/target,readonly",
+            "--entrypoint",
+            "test",
+            image,
+            "-d",
+            "/target");
+    if (probe.exitCode() == 0) {
+      return true;
+    }
+    boolean missing = probe.exitCode() == 1 || probe.err().contains("does not exist");
+    return missing ? false : null;
+  }
+
+  /**
    * A service that did not become ready.
    *
    * @param service the service
@@ -850,6 +957,16 @@ public final class Stack {
 
   // status
 
+  /**
+   * A line of {@code status} besides the services with {@code /health}.
+   *
+   * @param name its name, also the key in the JSON document
+   * @param status {@code up} or {@code degraded}; never changes the exit code
+   * @param detail the details for people
+   * @param json the details for programs
+   */
+  public record Extra(String name, String status, String detail, Map<String, Object> json) {}
+
   /** What one service's {@code /health} said. */
   record ServiceHealth(
       String service, boolean reachable, String status, String detail, JsonNode checks) {}
@@ -858,10 +975,11 @@ public final class Stack {
    * Prints every component of every service's {@code /health}.
    *
    * @param json whether to print one JSON document
+   * @param extra the backup's line, or null without backups
    * @return 0 when all are up or degraded, 1 when a critical component is down, 4 when a service
    *     cannot be reached
    */
-  public int status(boolean json) {
+  public int status(boolean json, @Nullable Extra extra) {
     Finding joined = joinNetwork();
     List<ServiceHealth> results = new ArrayList<>();
     for (Map.Entry<String, String> service : SERVICES.entrySet()) {
@@ -899,6 +1017,9 @@ public final class Stack {
         services.add(entry);
       }
       document.put("services", services);
+      if (extra != null) {
+        document.put(extra.name(), extra.json());
+      }
       out.println(JSON.writeValueAsString(document));
     } else {
       out.println(
@@ -924,6 +1045,12 @@ public final class Stack {
                   value.path("critical").asBoolean(false) ? "yes" : "no",
                   detail));
         }
+      }
+      if (extra != null) {
+        out.println(
+            String.format(
+                "%-13s %-16s %-11s %-8s %s",
+                extra.name(), "(service)", extra.status(), "", extra.detail()));
       }
     }
     out.flush();

@@ -1,0 +1,85 @@
+# Added by the CLI when BACKUP_TARGET is set (PROJ-10): the daily backup with restic. The same service
+# runs the single steps of `off-deploy backup`, `backup list` and `restore` (`docker compose run`),
+# each in a container of its own with the same limits.
+#
+# It has no Docker socket and publishes nothing. It reads the data and the deployment folder read-only;
+# root with DAC_OVERRIDE only, because the volumes and secrets/ belong to other users. Its volume
+# backup-state holds the time of the last and next backup, restic's cache and a lock, nothing that
+# would be missed. Passwords are read from secrets/ as files, so that `backup list` and `restore` work
+# in a new folder that has only the backup's own credentials.
+services:
+  backup:
+    image: ${OFF_DEPLOY_IMAGE:?OFF_DEPLOY_IMAGE names the off-deploy release in .env}
+    restart: unless-stopped
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=16m
+      - /backup/run:size=1m,mode=0700
+    # a small heap: most of BACKUP_MEMORY is for restic
+    entrypoint:
+      - java
+      - -Xmx64m
+      - -XX:+UseSerialGC
+      - -XX:TieredStopAtLevel=1
+      - -XX:-UsePerfData
+      - -jar
+      - /opt/off-deploy/off-deploy.jar
+    command: ["backup-service", "serve"]
+    environment:
+      STACK_NAME: ${STACK_NAME:?STACK_NAME}
+      OFC_BLOB_STORE: ${OFC_BLOB_STORE:?OFC_BLOB_STORE}
+      BACKUP_TARGET: ${BACKUP_TARGET:?BACKUP_TARGET}
+      BACKUP_TIME: ${BACKUP_TIME:?BACKUP_TIME}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:?BACKUP_KEEP_DAILY}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:?BACKUP_KEEP_WEEKLY}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:?BACKUP_KEEP_MONTHLY}
+      BACKUP_SECRETS: ${BACKUP_SECRETS:?BACKUP_SECRETS}
+      BACKUP_MEMORY: ${BACKUP_MEMORY:?BACKUP_MEMORY}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+    volumes:
+      # nocopy: an empty volume keeps the owner its service gives it
+      - type: volume
+        source: ofe-data
+        target: /backup/ofe-data
+        read_only: true
+        volume:
+          nocopy: true
+      - type: volume
+        source: ofe-keys
+        target: /backup/ofe-keys
+        read_only: true
+        volume:
+          nocopy: true
+      - type: volume
+        source: ofc-blobs
+        target: /backup/ofc-blobs
+        read_only: true
+        volume:
+          nocopy: true
+      - type: bind
+        source: .
+        target: /backup/deployment
+        read_only: true
+        bind:
+          create_host_path: false
+      - backup-state:/backup/state
+    networks:
+      # default for an S3 store, db for the dumps
+      - default
+      - db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: ${BACKUP_MEMORY:?BACKUP_MEMORY}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  backup-state:

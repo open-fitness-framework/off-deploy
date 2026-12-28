@@ -95,26 +95,10 @@ final class SecretFiles {
    */
   static void write(Path folder, FolderTools tools, Secret.Context context, Report report)
       throws WriteFailure {
-    Path secrets = folder.resolve(FOLDER);
-    if (!exists(secrets)) {
-      try {
-        Files.createDirectory(secrets, PosixFilePermissions.asFileAttribute(FOLDER_MODE));
-        Files.setPosixFilePermissions(secrets, FOLDER_MODE);
-      } catch (IOException e) {
-        throw WriteFailure.notWritable(folder);
-      }
-      try {
-        tools.owners().setOwner(secrets, SERVICE);
-      } catch (IOException e) {
-        try {
-          Files.deleteIfExists(secrets);
-        } catch (IOException ignored) {
-          // the empty folder is completed by the next setup
-        }
-        throw WriteFailure.owner(secrets, SERVICE);
-      }
+    if (createFolder(folder, tools)) {
       report.created(FOLDER + "/");
     }
+    Path secrets = folder.resolve(FOLDER);
     for (Secret secret : tools.registry().secrets()) {
       Path file = secrets.resolve(secret.fileName());
       Secret.Generator generator = secret.generator();
@@ -126,7 +110,36 @@ final class SecretFiles {
     }
   }
 
-  private static void writeOne(
+  /**
+   * Creates {@code secrets/} with its mode and owner unless it exists.
+   *
+   * @return whether it was created
+   */
+  static boolean createFolder(Path folder, FolderTools tools) throws WriteFailure {
+    Path secrets = folder.resolve(FOLDER);
+    if (exists(secrets)) {
+      return false;
+    }
+    try {
+      Files.createDirectory(secrets, PosixFilePermissions.asFileAttribute(FOLDER_MODE));
+      Files.setPosixFilePermissions(secrets, FOLDER_MODE);
+    } catch (IOException e) {
+      throw WriteFailure.notWritable(folder);
+    }
+    try {
+      tools.owners().setOwner(secrets, SERVICE);
+    } catch (IOException e) {
+      try {
+        Files.deleteIfExists(secrets);
+      } catch (IOException ignored) {
+        // the empty folder is completed by the next setup
+      }
+      throw WriteFailure.owner(secrets, SERVICE);
+    }
+    return true;
+  }
+
+  static void writeOne(
       Path secrets, Path file, Secret secret, FolderTools tools, Secret.Context context)
       throws WriteFailure {
     Path temp;
@@ -246,9 +259,7 @@ final class SecretFiles {
             + " ("
             + secret.description()
             + ") is missing"
-            + (requirement == null
-                ? ""
-                : ", and " + requirement.setting() + "=" + requirement.value() + " needs it")
+            + (requirement == null ? "" : ", and " + requirement.reason() + " needs it")
             + ". Pipe its value from your secrets store into "
             + secret.setCommand()
             + ", e.g. your-store get <name> | "

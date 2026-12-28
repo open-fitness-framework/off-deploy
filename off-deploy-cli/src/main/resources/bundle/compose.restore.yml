@@ -1,0 +1,38 @@
+# Added by the CLI only for the steps of `off-deploy restore` (PROJ-10): they replace the files in the
+# volumes with their owners and modes and write the backup's folder files to secrets/.restore. The
+# running backup service never gets this file.
+services:
+  backup:
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    volumes:
+      - type: volume
+        source: ofe-data
+        target: /backup/ofe-data
+        read_only: false
+        volume:
+          nocopy: true
+      - type: volume
+        source: ofe-keys
+        target: /backup/ofe-keys
+        read_only: false
+        volume:
+          nocopy: true
+      - type: volume
+        source: ofc-blobs
+        target: /backup/ofc-blobs
+        read_only: false
+        volume:
+          nocopy: true
+      - type: bind
+        source: .
+        target: /backup/deployment
+        read_only: false
+        bind:
+          create_host_path: false
+      # only to measure what the restore frees
+      - type: volume
+        source: postgres-data
+        target: /backup/postgres-data
+        read_only: true
+        volume:
+          nocopy: true

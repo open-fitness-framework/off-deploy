@@ -11,7 +11,9 @@ import picocli.CommandLine.Option;
     mixinStandardHelpOptions = true,
     description = {
       "Prints one line per component of the /health of the OFE, the OFC, the OVA and the token"
-          + " server, read over the stack's private network with the health tokens in secrets/.",
+          + " server, read over the stack's private network with the health tokens in secrets/, and"
+          + " the last and the next backup. A failing backup is shown as degraded and does not"
+          + " change the exit code.",
       "Exit codes: 0 all up or degraded, 1 a critical component is down, 4 a service cannot be"
           + " reached."
     })
@@ -26,6 +28,6 @@ final class StatusCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
-    return stack.status(json);
+    return stack.status(json, backups(stack, environment).status());
   }
 }
