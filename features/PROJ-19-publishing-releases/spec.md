@@ -2,10 +2,13 @@
 
 **Status:** Planned
 **Created:** 2026-12-28
+**Revised:** 2026-12-28 (AC-5, AC-8 and the dependencies fit PROJ-10 to PROJ-13)
 
 ## Dependencies
 - PROJ-2 (CI and test environment): `Dockerfile`, delivery pipeline, image scan — merged
 - PROJ-5 to PROJ-7 (Deployment folder and stack): the host wrapper, the bundle with its pinned images, the stack test — merged
+- PROJ-10 (Backup and restore) and PROJ-12 (Quick start end to end): the stack test and its variable for release runs, `OFF_DEPLOY_E2E_RELEASE_RUN` — merged
+- PROJ-11 (Upgrade and rollback): the check of the previous release's deployment folder (its AC-19), for which AC-13 supplies the test data, and the upgrade test — must be merged first
 - The Java release component of factory-pipelines (`java-release`, v0.5.0 or later), as used by off-engine, off-catalogue and off-evaluator
 
 ## Prerequisites (human)
@@ -22,11 +25,11 @@ Needed before the first rehearsal or release, not for building this feature (the
 - As a security-conscious operator I want to verify that the image was built from this repository so that I run exactly what was tested.
 
 ## Out of Scope
-- Making the first release (0.1.0); the maintainer does it when the quick-start test passes (PROJ-12)
+- Making the first release (0.1.0); the maintainer does it when the quick-start test passes (PROJ-12) and the walks by hand of PROJ-13 are done
 - The `upgrade` and `rollback` commands (PROJ-11)
 - Renovate, and update proposals in operators' own deployment repositories
 - Merging update pull requests automatically
-- Updating the tools that the `Dockerfile` pins by checksum (Docker CLI, Compose, later restic and the PostgreSQL client); they are updated by hand
+- Updating the tools that the `Dockerfile` pins by checksum (Docker CLI, Compose, restic and the PostgreSQL client); they are updated by hand
 - Regular scans of releases that are already published
 - A `latest` tag, nightly images, `linux/arm64`, Maven Central
 - Attaching the runnable JAR; it needs the tools in the image
@@ -41,10 +44,10 @@ Needed before the first rehearsal or release, not for building this feature (the
 - [ ] AC-4: Given the release notes, then they contain the section of `CHANGELOG.md`, a table with the version of the OFE, OFC, OVA, Caddy and PostgreSQL in this release and in the previous one, the section "Manual steps" ("None" if there are none), and the image with its digest.
 
 **Making a release**
-- [ ] AC-5: Given a branch, when the release is prepared for `X.Y.Z` with one script, then it sets the version in all POMs, turns `## [Unreleased]` in `CHANGELOG.md` into the dated section and writes the version table and the section "Manual steps" into it; an invalid version, or nothing changed since the last release, makes it fail without changing a file.
+- [ ] AC-5: Given a branch, when the release is prepared for `X.Y.Z` with one script, then it sets the version in all POMs and in the one place where `README.md` names the release, turns `## [Unreleased]` in `CHANGELOG.md` into the dated section and writes the version table and the section "Manual steps" into it; an invalid version, or nothing changed since the last release, makes it fail without changing a file.
 - [ ] AC-6: Given only service images have changed since the last release, when the script runs, then this counts as a change, and the section names the new service versions.
 - [ ] AC-7: Given a tag `vX.Y.Z` on a commit of `main`, then the release run starts; another tag form, a commit that is not on `main`, or a version that is already released stops it before anything is built.
-- [ ] AC-8: Given a release run, then the whole stack test runs with exactly the image that will be published; if a test fails, nothing is published.
+- [ ] AC-8: Given a release run, then the whole stack test runs with exactly the image that will be published; if a test fails, nothing is published. For this test, every run of the release workflow (release, rehearsal and dry run) sets `OFF_DEPLOY_E2E_RELEASE_RUN=true` (PROJ-12, AC-10).
 - [ ] AC-9: Given the checks have passed, then the run waits for the approval in the environment `release`; without it nothing is published. After it, exactly the tested image is published, without a new build.
 - [ ] AC-10: Given a tag `vX.Y.Z-rc.N`, then the same run is a rehearsal: the image goes to `off-deploy-rehearsal`, and the GitHub release is marked as a pre-release.
 - [ ] AC-11: Given a release has been published, then a pull request sets the next `-SNAPSHOT` version, and its checks start by themselves.
@@ -97,6 +100,8 @@ Needed before the first rehearsal or release, not for building this feature (the
 - **Only changes to the release setup start a dry run in pull requests** (2026-12-28, cost-driver review): the original criterion also had the `Dockerfile` and every `pom.xml`, as in the sibling repositories. The normal CI already runs the stack test on those changes; a problem that affects only releases then shows up in the release run, before anything is published.
   - Rejected: the siblings' triggers, because most library updates would run the stack test twice; a dry run without the stack test, because it would differ from the real release.
 - **This feature builds the mechanism only** (2026-12-28): the first release follows when the quick-start test passes, as the PRD says.
+- **Rehearsals and dry runs count as release runs for the stack test** (2026-12-28): they test the same as a release, so an unreachable GitHub fails them too.
+  - Rejected: only real releases, because a missing origin check would first show up at the release.
 
 ## Accepted cost drivers
 - AC-8 "the whole stack test with exactly the image that is published" (dominant): kept, because operators run this image, and a release cannot be taken back (2026-12-28).
