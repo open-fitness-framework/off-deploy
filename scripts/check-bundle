@@ -74,6 +74,13 @@ for config in "$work/domain.json" "$work/local.json" "$work/packs.json" "$work/b
   expect "$config" "every long-running service has a memory limit, together at most 7 GiB (7168 MiB)" \
     '[.services[] | select(.profiles == null)] | all(.mem_limit != null)
       and (map(.mem_limit | tonumber) | add) <= 7168 * 1024 * 1024'
+  expect "$config" "PostgreSQL's first start has no password in the environment or a command line" \
+    '(.services.postgres.environment
+        | .POSTGRES_PASSWORD == "placeholder" and has("POSTGRES_PASSWORD_FILE") == false
+          and .POSTGRES_INITDB_ARGS == "--pwfile=/run/secrets/postgres-password")
+      and (.configs["postgres-init"].content
+        | (test("PGPASSWORD|--set|[$]") | not)
+          and ([scan("(?m)^.*/run/secrets/.*$")] | length == 2 and all(startswith("\\set "))))'
   expect "$config" "only the proxy publishes ports" \
     '[.services | to_entries[] | select(.value.ports != null) | .key] == ["proxy"]'
   expect "$config" "the runner is hardened and runs the OFE's image" \
