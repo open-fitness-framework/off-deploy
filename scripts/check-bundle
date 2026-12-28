@@ -1,6 +1,7 @@
 #!/bin/sh
 # Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics, check-pack, backup and database files)
 # with every variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
+# Also checks that every pinned image stands in the form that Dependabot updates (PROJ-19, AC-18).
 # Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
 set -eu
 bundle=$(dirname "$0")/../off-deploy-cli/src/main/resources/bundle
@@ -182,4 +183,44 @@ expect "$work/restore.json" "only the steps of a restore write to the data and t
     | (.cap_add | sort) == ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
       and ([.volumes[] | select(.read_only == true) | .target]) == ["/backup/postgres-data"]
       and (.volumes | length) == 7'
+
+# Every pinned image: the literal line "image: name:tag@sha256:<digest>" at each service that uses it.
+# Dependabot reads the services, but replaces only literal lines, so an image behind an anchor or in a
+# variable would stay behind. One name has one version in the whole bundle, so an update changes all
+# places (EC-6). The images the CLI sets (OFF_DEPLOY_IMAGE, OFF_DEPLOY_DATABASE_IMAGE) are no pins.
+not_updatable() {
+  echo "bundle: $1. Write the image out as \"image: name:tag@sha256:<digest>\" at every service that uses it, so that Dependabot updates it" >&2
+  exit 1
+}
+
+# used <file>...: the image of every service of these files, one line each, as Compose reads them.
+used() {
+  docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
+    "$@" --profile '*' config --no-interpolate --format json | jq -r '.services[] | .image // empty' \
+    | grep -v '^[$]{OFF_DEPLOY_\(DATABASE_\)\{0,1\}IMAGE:[?]' | sort
+}
+
+: >"$work/pins"
+for file in "$bundle"/compose*.yml; do
+  name=$(basename "$file")
+  # a line may end in a comment; everything else of it counts
+  sed -n 's/^ *image: \([^ $*&]*\)\( #.*\)\{0,1\}$/\1/p' "$file" | sort >"$work/literal"
+  bad=$(grep -vE '^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$' "$work/literal" || true)
+  [ -z "$bad" ] || not_updatable "$name has an image without name, tag and digest: $bad"
+  ! grep ':latest@' "$work/literal" || not_updatable "$name has an image with the tag latest"
+  cat "$work/literal" >>"$work/pins"
+  digests=$(sed 's/^ *#.*$//' "$file" | grep -c 'sha256:[0-9a-f]\{64\}' || true)
+  [ "$digests" -eq "$(wc -l <"$work/literal")" ] \
+    || not_updatable "$name has a digest outside a service's image line"
+done
+sort -o "$work/pins" "$work/pins"
+# compose.yml comes last, so the images it pins win over those the CLI sets in another file
+set --
+for file in "$bundle"/compose.*.yml "$bundle/compose.yml"; do set -- "$@" -f "$file"; done
+used "$@" >"$work/used"
+[ -s "$work/used" ] || not_updatable "no pinned image was found"
+cmp -s "$work/pins" "$work/used" \
+  || not_updatable "the images of the services are not all written out ($(comm -3 "$work/pins" "$work/used" | tr -s '\t\n' ' '))"
+twice=$(sort -u "$work/pins" | sed 's/:[^:@]*@.*$//' | uniq -d)
+[ -z "$twice" ] || not_updatable "$twice is pinned in more than one version"
 echo "bundle ok"
