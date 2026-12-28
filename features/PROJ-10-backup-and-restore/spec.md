@@ -2,12 +2,13 @@
 
 **Status:** Planned
 **Created:** 2026-12-27
+**Revised:** 2026-12-28 (a restore completes `.env`, AC-17 and AC-18)
 
 ## Dependencies
 - PROJ-7 (OFE and runner in the stack): the volumes `ofe-data` and `ofe-keys`, the issuer record `ofe-issuer.yaml` — merged
 - PROJ-6 (Compose stack): PostgreSQL with the databases `ofc` and `ova`, the volume `ofc-blobs`, `up`/`down`/`status`, `secret set` — merged
 - PROJ-5 (Deployment folder): the registry of settings and secrets, `setup`, `check` — merged
-- PROJ-9 (Check packs): `packs.yaml` and rebuilding the packs from it — planned; if it is not merged yet, everything about `packs.yaml` here waits for it
+- PROJ-9 (Check packs): `packs.yaml` and rebuilding the packs from it — merged
 - The backup rules in section 3 of the `docs/operations.md` of off-engine, off-catalogue and off-evaluator
 
 ## User Stories
@@ -52,8 +53,8 @@
 - [ ] AC-14: Given a service of the stack is running, when `off-deploy restore` runs, then it exits 2 with `ERROR STACK_RUNNING`, says to run `off-deploy down`, and changes nothing.
 - [ ] AC-15: Given a stopped stack, when `off-deploy restore latest` or `restore <id>` runs without `--yes`, then it prints the backup's id, time, age and release, says that all data newer than it will be lost, exits 2 and changes nothing.
 - [ ] AC-16: Given a stopped stack that has issued and published more reports and policies since a backup, when `restore <id> --yes` runs and then `up`, then the OFE, the OFC and the OVA hold exactly the reports, evidence, definitions and policies of the backup with the same bytes, the newer ones are gone, and a report issued before the backup verifies with the OFE's published keys.
-- [ ] AC-17: Given an empty folder on a host without any data of the stack, holding only an `.env` with the release, `STACK_NAME` and the backup settings, and the backup's credentials set with `off-deploy secret set`, when `restore latest --yes`, `setup` and `up` run for a backup made with `BACKUP_SECRETS=on`, then the stack has the same data as in AC-16, the same issuer key and token keys, and a client gets a token with its earlier client secret.
-- [ ] AC-18: Given a folder in which some of the backed-up files are missing and others differ, when a restore runs, then it writes the missing ones with their mode and owner, overwrites none, names each one that differs, and puts the backup's version of a differing file next to it as `<name>.restored`, except for a secret, which is only named.
+- [ ] AC-17: Given an empty folder on a host without any data of the stack, holding only an `.env` with the release, `STACK_NAME` and the backup settings, and the backup's credentials set with `off-deploy secret set`, when `restore latest --yes`, `setup` and `up` run for a backup made with `BACKUP_SECRETS=on` of a stack whose `HTTP_PORT` and `HTTPS_PORT` are not the defaults, then the stack answers at the same addresses and has the same data as in AC-16, the same issuer, issuer key and token keys, and a client gets a token with its earlier client secret.
+- [ ] AC-18: Given a folder in which some of the backed-up files are missing and others differ, when a restore runs, then it writes the missing ones with their mode and owner, overwrites none, names each one that differs, and puts the backup's version of a differing file next to it as `<name>.restored`, except for a secret, which is only named. `.env` is completed setting by setting: each setting of the backup that the file does not have and the folder's release knows, such as `MODE`, `DOMAIN` or `HTTPS_PORT`, is added with the backup's value; a setting the file has keeps its value, and each one that differs is named. `OFF_DEPLOY_IMAGE` is never taken from the backup and never named as differing. AC-19 and AC-21 are checked with the completed settings, before anything is written.
 - [ ] AC-19: Given the folder's `ofe-signing-key` is not the key in the backup's issuer record, when a restore runs, then it exits 2 with `ERROR ISSUER_KEY_CHANGED` naming both key ids, because the restored reports would no longer verify, and changes nothing.
 - [ ] AC-20: Given a restore was interrupted or failed after it began to replace data, when `up` or `backup` runs, then it exits 2 with `ERROR RESTORE_INCOMPLETE` and names the command to run; a new `restore --yes` runs from the start and clears this state when it finishes.
 - [ ] AC-21: Given a backup made by a newer off-deploy release than the folder's, or with another `OFC_BLOB_STORE`, when a restore runs, then it exits 2 with `ERROR BACKUP_NEWER_RELEASE` or `ERROR BLOB_STORE_DIFFERS` naming both values, and changes nothing. A backup of an older release is restored, and the next `up` migrates its databases.
@@ -104,6 +105,8 @@
 - **Targets are a path on the host and S3** (2026-12-27, cost-driver review): the original criterion also had SFTP, as the briefing names it. SFTP needs its own key, a check of the server's identity and a test server; it becomes a feature of its own (roadmap, PROJ-18).
   - Rejected: SFTP now, because of that extra work; SFTP without a stack test, because a target that does not work is noticed only when it is needed.
 - **Failed backups are shown by `status` and in the log only** (2026-12-27): alerts and heartbeats are a non-goal of the PRD.
+- **A restore completes `.env` setting by setting** (2026-12-28): a new host's `.env` holds only a few settings. Without the others, `setup` would add their defaults, the OFE's issuer would no longer be the recorded one, and `up` would refuse to start (`ISSUER_CHANGED`) for every stack with its own domain or port. Found in the pre-check before the handover.
+  - Rejected: the operator brings the complete old `.env`, because the restore would then depend on a copy outside the backup.
 
 ## Accepted cost drivers
 - AC-16/AC-17 "restore into the same stack and onto a new host, tested for real" (dominant): kept, because the PRD requires a restore onto a new host, and an untested restore is no backup (2026-12-27).
