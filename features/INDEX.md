@@ -15,7 +15,7 @@ Next free ID: PROJ-20
 | PROJ-7 | OFE and runner in the stack: issuer key and identity, token wiring, publishing to the OFC, `token-refresh` | Product | Done | [PROJ-7-ofe-in-the-stack](PROJ-7-ofe-in-the-stack/) |
 | PROJ-8 | Local mode for the OFE: trusting Caddy's internal CA | Product | Done | [PROJ-8-local-mode-for-the-ofe](PROJ-8-local-mode-for-the-ofe/) |
 | PROJ-9 | Check packs: install, remove, list | Product | Done | [PROJ-9-check-packs](PROJ-9-check-packs/) |
-| PROJ-10 | Backup and restore with restic | Product | Planned | [PROJ-10-backup-and-restore](PROJ-10-backup-and-restore/) |
+| PROJ-10 | Backup and restore with restic | Product | Done | [PROJ-10-backup-and-restore](PROJ-10-backup-and-restore/) |
 | PROJ-11 | Upgrade and rollback of a stack, compatibility of deployment folders | Product | Planned | [PROJ-11-upgrade-and-rollback](PROJ-11-upgrade-and-rollback/) |
 | PROJ-12 | Stack end-to-end test in CI (the quick start in local mode) | Product | Planned | [PROJ-12-quick-start-end-to-end](PROJ-12-quick-start-end-to-end/) |
 | PROJ-13 | Quick start and operator guide | Product | Planned | [PROJ-13-quick-start-and-operator-guide](PROJ-13-quick-start-and-operator-guide/) |
