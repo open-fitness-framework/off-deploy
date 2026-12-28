@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.stream.Stream;
+import org.openfitnessframework.off.deploy.cli.backup.BackupManager;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
 import org.openfitnessframework.off.deploy.cli.pack.PackManager;
@@ -50,6 +51,20 @@ abstract class StackCommand extends FolderCommand implements Callable<Integer> {
             FolderOptions.operator(context.environment()),
             access().tokenSettings(opened, ignored),
             files(environment.folder()).keysFile(),
+            context.clock(),
+            context.out(),
+            context.err()));
+  }
+
+  /** The backups of the stack, for the commands that use them. */
+  BackupManager backups(Stack stack, StackEnvironment environment) {
+    return new BackupManager(
+        new BackupManager.Context(
+            environment,
+            stack,
+            context.tools(),
+            context.random(),
+            context.environment().getOrDefault("APP_VERSION", ""),
             context.clock(),
             context.out(),
             context.err()));

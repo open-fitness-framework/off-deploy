@@ -174,6 +174,33 @@ public final class OfeRegistration implements FolderRegistration {
     return null;
   }
 
+  /**
+   * The error when the folder's signing key is not the one a backup's reports were signed with, so
+   * the backup must not be restored (PROJ-10, AC-19).
+   *
+   * @param kid the {@code kid} of the folder's key
+   * @param recorded the {@code kid} in the backup's issuer record
+   * @return the error
+   */
+  public static Finding keyOfBackupDiffers(String kid, String recorded) {
+    return Finding.error(
+        "ISSUER_KEY_CHANGED",
+        "secrets/"
+            + SIGNING_KEY
+            + " has the kid "
+            + kid
+            + ", but the backup's "
+            + IssuerRecord.FILE
+            + " records "
+            + recorded
+            + ", so the restored reports would no longer verify. Nothing was changed. Put the key "
+            + recorded
+            + " into secrets/"
+            + SIGNING_KEY
+            + ", or move the present one away if the backup includes secrets/, then run the"
+            + " restore again");
+  }
+
   /** The issuer and the key against the record (AC-10, AC-11) and against each other. */
   static void issuer(FolderState state, List<Finding> findings) {
     if (state.setup()) {

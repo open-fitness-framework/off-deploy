@@ -1,5 +1,5 @@
 #!/bin/sh
-# Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics and check-pack files)
+# Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics, check-pack and backup files)
 # with every variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
 # Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
 set -eu
@@ -28,6 +28,9 @@ export S3_PATH_STYLE=true
 export OFF_DEPLOY_PACK_SET=check OFF_DEPLOY_PACKS_REVISION=check-1
 export OFF_DEPLOY_PLUGIN_ALLOWLIST=sha-256:check
 export OFF_DEPLOY_ARTIFACT_DIRS=/opt/off-deploy/packs/artifacts/check
+export OFC_BLOB_STORE=file BACKUP_TARGET=/mnt/backup BACKUP_TIME=03:00 BACKUP_SECRETS=off
+export BACKUP_KEEP_DAILY=7 BACKUP_KEEP_WEEKLY=4 BACKUP_KEEP_MONTHLY=12 BACKUP_MEMORY=512M
+export BACKUP_S3_ACCESS_KEY_ID=
 
 render() {
   docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
@@ -41,7 +44,8 @@ render() {
 render -f "$bundle/compose.yml"
 render -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose.s3.yml" \
   -f "$bundle/compose.metrics.yml" -f "$bundle/compose.packs.yml" -f "$bundle/compose.plugins.yml" \
-  -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml"
+  -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml" \
+  -f "$bundle/compose.backup.yml" -f "$bundle/compose.backup-folder.yml"
 
 json() {
   docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \
@@ -62,10 +66,14 @@ json -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compose
   >"$work/local.json"
 json -f "$bundle/compose.yml" -f "$bundle/compose.packs.yml" -f "$bundle/compose.plugins.yml" \
   -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml" >"$work/packs.json"
-for config in "$work/domain.json" "$work/local.json" "$work/packs.json"; do
-  expect "$config" "every long-running service has a memory limit and together they stay within 7 GB" \
+json -f "$bundle/compose.yml" -f "$bundle/compose.backup.yml" \
+  -f "$bundle/compose.backup-folder.yml" >"$work/backup.json"
+json -f "$bundle/compose.yml" -f "$bundle/compose.backup.yml" \
+  -f "$bundle/compose.backup-folder.yml" -f "$bundle/compose.restore.yml" >"$work/restore.json"
+for config in "$work/domain.json" "$work/local.json" "$work/packs.json" "$work/backup.json"; do
+  expect "$config" "every long-running service has a memory limit, together at most 7 GiB (7168 MiB)" \
     '[.services[] | select(.profiles == null)] | all(.mem_limit != null)
-      and (map(.mem_limit | tonumber) | add) <= 7000000000'
+      and (map(.mem_limit | tonumber) | add) <= 7168 * 1024 * 1024'
   expect "$config" "only the proxy publishes ports" \
     '[.services | to_entries[] | select(.value.ports != null) | .key] == ["proxy"]'
   expect "$config" "the runner is hardened and runs the OFE's image" \
@@ -148,4 +156,21 @@ expect "$work/domain.json" "without check packs no pack setting is there" \
   '[.services[] | .environment // {} | keys[]
     | select(startswith("OFE_PLUGIN") or . == "OFE_ARTIFACT_DIRS" or . == "OVA_DEFINITIONS_DIR")]
     == []'
+expect "$work/domain.json" "without a target there is no backup service" '.services | has("backup") | not'
+expect "$work/backup.json" "the backup service is hardened, reads the data only and has no Docker socket" \
+  '.services.backup
+    | .read_only == true and .cap_drop == ["ALL"] and .cap_add == ["DAC_OVERRIDE"]
+      and (.security_opt | index("no-new-privileges:true")) != null
+      and .ports == null and .privileged != true
+      and ([.volumes[] | select(.read_only != true) | .target] | sort)
+        == ["/backup/state", "/backup/target"]
+      and all(.volumes[]; .source | test("docker[.]sock") | not)'
+expect "$work/backup.json" "a missing folder of the target is never created" \
+  'any(.services.backup.volumes[];
+    .target == "/backup/target" and .source == "/mnt/backup" and .bind.create_host_path != true)'
+expect "$work/restore.json" "only the steps of a restore write to the data and the folder" \
+  '.services.backup
+    | (.cap_add | sort) == ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+      and ([.volumes[] | select(.read_only == true) | .target]) == ["/backup/postgres-data"]
+      and (.volumes | length) == 7'
 echo "bundle ok"

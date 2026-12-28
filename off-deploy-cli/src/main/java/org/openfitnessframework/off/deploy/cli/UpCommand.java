@@ -103,7 +103,9 @@ final class UpCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
-    return packs(stack, environment).up(wait, this::recordIssuer);
+    StackEnvironment usable = backups(stack, environment).forUp();
+    stack.use(usable);
+    return packs(stack, usable).up(wait, this::recordIssuer);
   }
 
   /**

@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # The off-deploy release image: the CLI's runnable JAR (with the token server), the Docker CLI and the
-# Compose plugin. Default command: the token server. Every CLI command runs from this image.
-# Base images are pinned by digest; Docker CLI and Compose by version and SHA-256 (Dependabot / Renovate
+# Compose plugin, restic and the PostgreSQL client (PROJ-10). Default command: the token server. Every CLI command runs from this image.
+# Base images are pinned by digest; Docker CLI, Compose, restic and the PostgreSQL client by version and
+# SHA-256 (Dependabot / Renovate
 # keep them current). Only linux/amd64 is built (.factory/delivery.json).
 
 # Build stage: Maven on the build platform; tests and quality gates run in CI, not here.
@@ -40,6 +41,29 @@ RUN curl -fsSL --retry 5 -o /tmp/docker.tgz "https://download.docker.com/linux/s
     && install -D -m 0755 /tmp/docker-compose /out/usr/local/lib/docker/cli-plugins/docker-compose \
     && rm -rf /tmp/docker.tgz /tmp/docker /tmp/docker-compose
 
+# restic, and pg_dump and pg_restore with their libpq from the PostgreSQL project's packages for this
+# Ubuntu release (its archive keeps every version). The client's major version is that of the bundle's
+# PostgreSQL (compose.yml): pg_dump refuses a newer server.
+ARG RESTIC_VERSION=0.20.0
+ARG RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+ARG POSTGRES_CLIENT_VERSION=19.0-2.pgdg24.04+1
+ARG POSTGRES_CLIENT_SHA256=92cb001d8fe485449a02e8646a13a561a632104e5bacf0cbb70c0bff9013e04e
+ARG LIBPQ_SHA256=d1fce6ced54ff6ced4f8f4ef04d2f5519007a26286731571cfc195406301f31f
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL --retry 5 -o /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
+    && echo "${RESTIC_SHA256}  /tmp/restic.bz2" | sha256sum -c - \
+    && bunzip2 /tmp/restic.bz2 \
+    && install -D -m 0755 /tmp/restic /out/usr/local/bin/restic \
+    && pool=https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-19 \
+    && curl -fsSL --retry 5 -o /tmp/client.deb "${pool}/postgresql-client-19_${POSTGRES_CLIENT_VERSION}_amd64.deb" \
+    && echo "${POSTGRES_CLIENT_SHA256}  /tmp/client.deb" | sha256sum -c - \
+    && curl -fsSL --retry 5 -o /tmp/libpq.deb "${pool}/libpq5_${POSTGRES_CLIENT_VERSION}_amd64.deb" \
+    && echo "${LIBPQ_SHA256}  /tmp/libpq.deb" | sha256sum -c - \
+    && dpkg -x /tmp/client.deb /tmp/pg && dpkg -x /tmp/libpq.deb /tmp/pg \
+    && install -m 0755 /tmp/pg/usr/lib/postgresql/19/bin/pg_dump /tmp/pg/usr/lib/postgresql/19/bin/pg_restore /out/usr/local/bin/ \
+    && install -d /out/usr/local/lib && cp -P /tmp/pg/usr/lib/x86_64-linux-gnu/libpq.so.5* /out/usr/local/lib/ \
+    && rm -rf /tmp/restic /tmp/client.deb /tmp/libpq.deb /tmp/pg
+
 # Runtime stage
 FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
 ARG GIT_COMMIT=unknown
@@ -61,8 +85,15 @@ RUN groupadd --system --gid 10001 off-deploy \
     && chown -R 10001:10001 /deployment \
     && chmod 0700 /deployment/secrets
 
+# The libraries of the PostgreSQL client, and the public CAs for a backup to an S3 store
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libgssapi-krb5-2 libldap2 liblz4-1 libssl3t64 libzstd1 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /out/ /
 COPY --from=build /off-deploy.jar /opt/off-deploy/off-deploy.jar
+# Fails the build if a program lacks a library
+RUN ldconfig && restic version && pg_dump --version && pg_restore --version
 
 USER 10001
 WORKDIR /deployment

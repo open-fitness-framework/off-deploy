@@ -85,12 +85,24 @@ public record Secret(
   }
 
   /**
-   * A setting value that makes a secret required.
+   * When the operator must provide a secret: only when a setting has certain values.
    *
-   * @param setting the setting's name
-   * @param value the value that requires the secret
+   * @param setting the setting
+   * @param reason what needs the secret, for messages, e.g. {@code OFC_BLOB_STORE=s3}
+   * @param when whether a value of the setting needs the secret
    */
-  public record Requirement(String setting, String value) {}
+  public record Requirement(
+      String setting, String reason, java.util.function.Predicate<String> when) {
+    /**
+     * A secret needed when a setting has one value.
+     *
+     * @param setting the setting
+     * @param value the value that needs the secret
+     */
+    public Requirement(String setting, String value) {
+      this(setting, setting + "=" + value, value::equals);
+    }
+  }
 
   /**
    * A generated secret that is always required.
@@ -184,7 +196,7 @@ public record Secret(
   public boolean requiredBy(java.util.Map<String, String> values) {
     Requirement requirement = requiredWhen;
     return requirement == null
-        || requirement.value().equals(values.getOrDefault(requirement.setting(), ""));
+        || requirement.when().test(values.getOrDefault(requirement.setting(), ""));
   }
 
   /**

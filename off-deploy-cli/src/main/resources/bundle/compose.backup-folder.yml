@@ -1,0 +1,10 @@
+# Added by the CLI when BACKUP_TARGET is a folder on the host (PROJ-10). A missing folder is an error
+# and never created: with an unmounted disk the backup would go to the wrong one.
+services:
+  backup:
+    volumes:
+      - type: bind
+        source: ${BACKUP_TARGET:?BACKUP_TARGET}
+        target: /backup/target
+        bind:
+          create_host_path: false
