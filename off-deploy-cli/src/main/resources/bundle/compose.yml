@@ -70,7 +70,11 @@ services:
     user: "10001:10001"
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      # The image's start script would export the password to every program of the first start. So it
+      # gets a placeholder, which it requires, and initdb reads the real one from the file: of two
+      # --pwfile the last one counts (PROJ-10, AC-13).
+      POSTGRES_PASSWORD: placeholder
+      POSTGRES_INITDB_ARGS: --pwfile=/run/secrets/postgres-password
     secrets:
       - postgres-password
       - ofc-db-password
@@ -496,12 +500,14 @@ configs:
       	import service token-server:8080
       }
   # Runs once, on the first start with an empty volume: roles and databases ofc and ova, each role
-  # allowed to connect only to its own database.
+  # allowed to connect only to its own database. psql itself reads the passwords from their files, so
+  # they are in no command line and no environment variable (PROJ-10, AC-13); the server of the first
+  # start listens only on its socket, which needs no password.
   postgres-init:
     content: |
-      PGPASSWORD="$$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres \
-        --set ofc_password="$$(cat /run/secrets/ofc-db-password)" \
-        --set ova_password="$$(cat /run/secrets/ova-db-password)" <<'SQL'
+      psql -v ON_ERROR_STOP=1 --no-psqlrc --username postgres --dbname postgres <<'SQL'
+      \set ofc_password `cat /run/secrets/ofc-db-password`
+      \set ova_password `cat /run/secrets/ova-db-password`
       CREATE ROLE ofc LOGIN PASSWORD :'ofc_password';
       CREATE ROLE ova LOGIN PASSWORD :'ova_password';
       CREATE DATABASE ofc OWNER ofc;

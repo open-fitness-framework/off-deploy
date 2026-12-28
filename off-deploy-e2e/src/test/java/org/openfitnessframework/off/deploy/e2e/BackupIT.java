@@ -86,6 +86,33 @@ class BackupIT {
   /** The folder on the first host; the third test moves on to the one on the new host. */
   private static Path folder = WORK.resolve("first");
 
+  /**
+   * E2E only: a second script of PostgreSQL's first start, which looks for the passwords in the
+   * environment and the command line of every process of the container (AC-13). A restore runs the
+   * same first start.
+   */
+  private static final String PROBE =
+      """
+      configs:
+        secrets-probe:
+          content: |
+            for name in postgres-password ofc-db-password ova-db-password; do
+              if { cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null || true; } \\
+                | tr '\\0' '\\n' | grep -F -f "/run/secrets/$$name" >/dev/null; then
+                echo "probe: $$name is visible"
+              fi
+            done
+            echo "probe: done"
+      """;
+
+  private static final String PROBE_SERVICE =
+      """
+        postgres:
+          configs:
+            - source: secrets-probe
+              target: /docker-entrypoint-initdb.d/20-secrets-probe.sh
+      """;
+
   private static String image = "";
   private static String overrideText = "";
   private static final Map<String, String> SECRETS = new LinkedHashMap<>();
@@ -588,7 +615,7 @@ class BackupIT {
             .findFirst()
             .orElseThrow()
             .substring("image: ".length());
-    overrideText = SampleServer.create(WORK.resolve("sample"), proxy);
+    overrideText = PROBE + SampleServer.create(WORK.resolve("sample"), proxy) + PROBE_SERVICE;
     Files.writeString(folder.resolve("compose.override.yml"), overrideText);
 
     // AC-3
@@ -597,6 +624,10 @@ class BackupIT {
     secret("backup-password", BACKUP_PASSWORD);
 
     up();
+    // AC-13
+    assertThat(docker("logs", containerOf("postgres")).toString())
+        .contains("probe: done")
+        .doesNotContain("is visible");
     awaitFirstBackup();
     issuerKeys = curl("GET", OFE + "/.well-known/jwks.json", null).body();
     String service = dockerOk("inspect", containerOf("backup"));
