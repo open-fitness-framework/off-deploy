@@ -2,13 +2,13 @@
 
 **Status:** Planned
 **Created:** 2026-12-28
-**Revised:** 2026-12-28 (AC-5, AC-8 and the dependencies fit PROJ-10 to PROJ-13)
+**Revised:** 2026-12-28 (AC-5, AC-8 and the dependencies fit PROJ-10 to PROJ-13; AC-22 and EC-5: upgrades from the published release)
 
 ## Dependencies
 - PROJ-2 (CI and test environment): `Dockerfile`, delivery pipeline, image scan — merged
 - PROJ-5 to PROJ-7 (Deployment folder and stack): the host wrapper, the bundle with its pinned images, the stack test — merged
 - PROJ-10 (Backup and restore) and PROJ-12 (Quick start end to end): the stack test and its variable for release runs, `OFF_DEPLOY_E2E_RELEASE_RUN` — merged
-- PROJ-11 (Upgrade and rollback): the check of the previous release's deployment folder (its AC-19), for which AC-13 supplies the test data, and the upgrade test — must be merged first
+- PROJ-11 (Upgrade and rollback): the check of the previous release's deployment folder (its AC-19), for which AC-13 supplies the test data, and the upgrade and rollback test (its AC-8 and AC-15), which AC-22 extends — merged
 - The Java release component of factory-pipelines (`java-release`, v0.5.0 or later), as used by off-engine, off-catalogue and off-evaluator
 
 ## Prerequisites (human)
@@ -64,6 +64,7 @@ Needed before the first rehearsal or release, not for building this feature (the
 - [ ] AC-18: Given the bundle, then every pinned image stands in a form that Dependabot reads and updates, with tag and digest; the check `compose-bundle` fails otherwise.
 - [ ] AC-19: Given a pull request by Dependabot that changes the bundle, then the stack test runs with the new version, and nothing is merged automatically.
 - [ ] AC-20: Given a new major version of Java or PostgreSQL, then Dependabot proposes nothing for it, and the organisation's `tf-*` workflows are left out.
+- [ ] AC-22: Given a published release of the same major version that is lower than the version under test, when the stack test runs, then its upgrade and rollback test (PROJ-11, AC-8 and AC-15) uses the image of the highest such release as the previous one, so that the data passes through the real migrations; without such a release it uses two images made from the build.
 
 **Documentation**
 - [ ] AC-21: Given `docs/operations.md`, then its release runbook covers preparing, tagging, approving, the rehearsal, a failed run and the prerequisites above; for the general flow it refers to the component's guide. `README.md` shows how to install the wrapper from a release and how to verify the image.
@@ -73,7 +74,7 @@ Needed before the first rehearsal or release, not for building this feature (the
 - EC-2: A scan cannot run (registry or vulnerability database unreachable) → the run fails; it never reports "no findings" for an image it did not scan.
 - EC-3: A service image was replaced or removed in its registry → pulling it by digest fails in the stack test, and nothing is published.
 - EC-4: A new service version needs a changed setting in the bundle → the stack test of its pull request fails; the maintainer adds the change to the pull request or closes it.
-- EC-5: A service releases a new version with an incompatible migration → as EC-4 for a new stack; the upgrade test of PROJ-11 covers an existing one.
+- EC-5: A service releases a new version with an incompatible migration → as EC-4 for a new stack; for an existing one, the upgrade test fails once there is a published release to start from (AC-22).
 - EC-6: The same image is pinned in several places of the bundle (e.g. for the OFE and its runner) → an update changes all of them.
 - EC-7: A patch release for an older line (0.1.4 after 0.2.0) → `0.1` names 0.1.4, `0.2` stays.
 - EC-8: A bad release was published → a fixed patch release follows, and the notes of the bad one say so; tags are never moved or deleted.
@@ -102,6 +103,8 @@ Needed before the first rehearsal or release, not for building this feature (the
 - **This feature builds the mechanism only** (2026-12-28): the first release follows when the quick-start test passes, as the PRD says.
 - **Rehearsals and dry runs count as release runs for the stack test** (2026-12-28): they test the same as a release, so an unreachable GitHub fails them too.
   - Rejected: only real releases, because a missing origin check would first show up at the release.
+- **The upgrade test starts from the published release** (2026-12-28): PROJ-11 built it with two images from the same build, because there is no release yet. Both have the same service versions, so no migration between versions runs, and an update could pass every test and still break existing stacks.
+  - Rejected: naming the gap in EC-5 only, because operators would be the first to run such a migration.
 
 ## Accepted cost drivers
 - AC-8 "the whole stack test with exactly the image that is published" (dominant): kept, because operators run this image, and a release cannot be taken back (2026-12-28).
