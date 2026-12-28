@@ -24,7 +24,7 @@ Next free ID: PROJ-20
 | PROJ-16 | Check packs from private GitHub repositories | Product | Roadmap | |
 | PROJ-17 | Local data folder: jobs on files of the operator's own machine in local mode | Product | Roadmap | |
 | PROJ-18 | Backups to an SFTP server | Product | Roadmap | |
-| PROJ-19 | Publishing releases: release workflow, version set in the release notes, Renovate for the pinned service images | Platform | Roadmap | |
+| PROJ-19 | Publishing releases: release workflow, version set in the release notes, Dependabot for service images and libraries | Platform | Planned | [PROJ-19-publishing-releases](PROJ-19-publishing-releases/) |
 
 **Build order:**
 ```
