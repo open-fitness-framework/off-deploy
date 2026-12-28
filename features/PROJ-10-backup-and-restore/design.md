@@ -30,7 +30,7 @@ Target
 4. the OFC's files, only with `OFC_BLOB_STORE=file`
 5. the manifest: the time, the off-deploy release, the size, whether secrets are included, and the OFC's store
 
-Everything carries the stack's name, so that several stacks can share one target. A backup without a manifest does not exist for the operator: it is never listed or restored, and the next successful backup removes it.
+Everything carries the stack's name, so that several stacks can share one target. A backup without a manifest does not exist for the operator: it is never listed or restored, and a later successful backup removes it once it is older than 24 hours.
 
 **The volume `backup-state`** keeps the time and result of the last attempt and the last success, the time of the next backup, restic's cache and a lock. It can be lost without harm: the target is then asked for the last backup.
 
@@ -43,7 +43,7 @@ Everything carries the stack's name, so that several stacks can share one target
 - **Reports first, publication records two seconds later**: the OFE writes a report before the record that it is to be published. The other way round, a restored record could lack its report (AC-7). A record deleted meanwhile is not an error (EC-3).
 - **Dumps go straight from the database into the backup**, without a file in between: no additional disk space, and a failing dump leaves nothing (AC-10).
 - **Passwords only as files**: restic and the PostgreSQL client read theirs from files; the ones that need a special format are written to memory, not to disk (AC-13).
-- **Opening the target has a time limit of one minute**: restic itself retries for up to a quarter of an hour, and the operator would wait that long for "host not reachable" (AC-10).
+- **Opening the target has a time limit of 30 seconds**: restic itself retries for up to a quarter of an hour, and the operator would wait that long for "host not reachable" (AC-10).
 - **A repository is created only if there is none and this stack has not used this target before**: an unmounted disk or a wrong password must never lead to a new, empty repository (EC-5, EC-6, EC-7).
 - **Restore checks everything before it changes anything**: running services, the backup, the release, the OFC's store, the signing key, free disk (AC-14, AC-15, AC-19, AC-21, EC-12).
 - **The databases are loaded into a new, empty PostgreSQL volume**: nothing newer than the backup can survive, and a backup of an older PostgreSQL version fits too (AC-16, EC-11).
@@ -91,3 +91,12 @@ At the load from the spec (one stack per host, up to 20 GB, some hundred new fil
 - **Decision:** the retention rules are computed by our own program | **Simpler alternative:** restic's own `forget --keep-daily` | **Why not enough:** restic would count unfinished backups and treat each part on its own, so parts of one backup could be removed at different times (AC-9, AC-10) (2026-12-28)
 - **Decision:** S3 in the form `s3:https://<host>/<bucket>[/<path>]`, the access key id as a setting | **Simpler alternative:** separate settings for host, bucket and path | **Why not enough:** AC-1 lists one setting for the target (2026-12-28)
 - **Decision:** if the target path does not exist, `up` starts the stack without the backup service and warns | **Simpler alternative:** let `up` fail | **Why not enough:** a missing backup disk would keep the whole stack down after a reboot; Docker would otherwise create the folder on the wrong disk (EC-5) (2026-12-28)
+
+## Implementation
+Notes from the build where it says more than the plan above:
+- The parts of an unfinished backup are removed only once they are older than 24 hours, so that a backup of the same stack running from another folder is never disturbed.
+- If a backup succeeds but old backups cannot be removed, the backup counts as successful and the command prints the warning `BACKUP_RETENTION_FAILED`; the next backup tries again.
+- Two backups on the same UTC day leave only the newer one, because "7 daily" keeps the newest backup of each day (AC-9).
+- After the repository of a used target was deleted on purpose, the service refuses to create a new one there (it cannot tell this from an unmounted disk). `docs/operations.md`, section 10, says how to start anew.
+- `off-deploy status` reads the result from the volume with `docker compose exec`; it never opens the target, so it stays fast when the target is unreachable.
+- A backup needs a running stack (`STACK_NOT_RUNNING`), because the databases of a stopped stack cannot be dumped.
