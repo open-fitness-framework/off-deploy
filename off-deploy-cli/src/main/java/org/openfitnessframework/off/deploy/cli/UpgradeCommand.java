@@ -78,6 +78,18 @@ final class UpgradeCommand extends ReleaseCommand {
   // which release
 
   @Override
+  Finding notFound(ImageReference release) {
+    return Finding.error(
+        "RELEASE_NOT_FOUND",
+        "there is no release "
+            + StackRelease.name(release)
+            + " at "
+            + release.repository()
+            + ". Nothing was changed. Check the version, e.g. at "
+            + RELEASES);
+  }
+
+  @Override
   int decide() {
     if (version != null && !EXACT.matcher(version).matches()) {
       error(

@@ -151,15 +151,7 @@ abstract class ReleaseCommand extends StackCommand {
     } catch (DockerHost.DockerException e) {
       findings.add(
           switch (e.kind()) {
-            case NOT_FOUND ->
-                Finding.error(
-                    "RELEASE_NOT_FOUND",
-                    "there is no release "
-                        + StackRelease.name(release)
-                        + " at "
-                        + release.repository()
-                        + ". Nothing was changed. Check the version, e.g. at "
-                        + UpgradeCommand.RELEASES);
+            case NOT_FOUND -> notFound(release);
             case FAILED ->
                 Finding.unreachable(
                     "DOCKER_FAILED",
@@ -178,6 +170,9 @@ abstract class ReleaseCommand extends StackCommand {
       return null;
     }
   }
+
+  /** The error for a release its registry does not have. */
+  abstract Finding notFound(ImageReference release);
 
   private int start(ImageReference release) {
     String self = context.stack().hostname();

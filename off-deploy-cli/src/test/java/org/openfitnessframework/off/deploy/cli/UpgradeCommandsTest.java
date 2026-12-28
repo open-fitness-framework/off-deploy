@@ -602,6 +602,13 @@ class UpgradeCommandsTest {
         new DockerHost.DockerException(
             DockerHost.DockerException.Kind.REGISTRY_UNREACHABLE, "no route");
     refused(4, "REGISTRY_UNREACHABLE", "rollback", "--yes");
+    docker.pullFailure =
+        new DockerHost.DockerException(
+            DockerHost.DockerException.Kind.NOT_FOUND, "manifest unknown");
+    refused(4, "IMAGE_NOT_FOUND", "rollback", "--yes");
+    assertThat(err.toString())
+        .contains(release("1.0.0"), "off-deploy rollback --yes")
+        .doesNotContain("Check the version");
     docker.present.add(release("1.0.0")); // still on the host: no registry needed
 
     assertThat(run("rollback", "--yes", "--timeout", "3m")).as(err::toString).isZero();
