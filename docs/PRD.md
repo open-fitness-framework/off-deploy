@@ -34,7 +34,7 @@ The first version runs one OFE (with its check runner), one OFC and one OVA on o
 - **Nothing private is exposed:** no metrics port, database, runner or `/health` is reachable from outside the host.
 - **Restore works:** restoring the last backup, together with `secrets/`, onto a new host gives back the same reports, evidence, policies and issuer key, and a report issued before the backup still verifies.
 - **Upgrades work and need no merge:** a deployment folder made with the previous release, including a Compose override, is upgraded by changing its release reference only, keeps all data and needs no step beyond the release notes.
-- **CI** runs the first criterion in local mode for every change and every proposed service update.
+- **CI** runs the first criterion in local mode for every change and every proposed service update, with stand-ins for GitHub and for the sample data's server; the real check pack is also installed from GitHub (PROJ-12).
 
 ## Constraints
 
