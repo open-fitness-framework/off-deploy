@@ -40,7 +40,7 @@ final class SampleServer {
   static String create(Path folder, String caddyImage) throws Exception {
     Path site = Files.createDirectories(folder.resolve("site"));
     Files.writeString(site.resolve("roads.csv"), CSV);
-    certificate(folder);
+    certificate(folder, HOST);
     Files.writeString(
         folder.resolve("Caddyfile"),
         """
@@ -86,9 +86,10 @@ final class SampleServer {
   }
 
   /**
-   * A self-signed certificate for the host and its key as PEM files, made with the JDK's keytool.
+   * A self-signed certificate for the host and its key as {@code cert.pem} and {@code key.pem},
+   * made with the JDK's keytool.
    */
-  private static void certificate(Path folder) throws Exception {
+  static void certificate(Path folder, String host) throws Exception {
     Path store = folder.resolve("sample.p12");
     Files.deleteIfExists(store);
     String password = UUID.randomUUID().toString();
@@ -103,11 +104,11 @@ final class SampleServer {
                 "-groupname",
                 "secp256r1",
                 "-dname",
-                "CN=" + HOST,
+                "CN=" + host,
                 "-ext",
                 "bc:c=ca:true",
                 "-ext",
-                "san=dns:" + HOST,
+                "san=dns:" + host,
                 "-validity",
                 "2",
                 "-storetype",
