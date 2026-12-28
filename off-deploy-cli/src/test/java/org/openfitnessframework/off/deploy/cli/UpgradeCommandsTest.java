@@ -409,6 +409,25 @@ class UpgradeCommandsTest {
     assertThat(out.toString()).contains(".env has changed: commit it.");
   }
 
+  // AC-3, AC-9: the stack test switches between two such builds
+
+  @Test
+  void aDevelopmentBuildHasNoOrderSoUpgradeAppliesItInBothDirections() throws Exception {
+    Map<String, String> builds =
+        Map.of("e2e", "sha256:" + "1".repeat(64), "e2e-packs", "sha256:" + "2".repeat(64));
+    builds.forEach((tag, digest) -> docker.digests.put(FakeDocker.REPOSITORY + ":" + tag, digest));
+    for (String tag : List.of("e2e", "e2e-packs", "e2e")) {
+      set("OFF_DEPLOY_IMAGE", FakeDocker.REPOSITORY + ":" + tag + "@" + builds.get(tag));
+      refused(2, "RELEASE_CHANGED", "up");
+
+      assertThat(run("upgrade", "--no-backup")).as(err::toString).isZero();
+
+      assertThat(line()).isEqualTo(tag);
+      assertThat(run("up")).as(err::toString).isZero();
+    }
+    assertThat(backups).isEmpty();
+  }
+
   // AC-5
 
   @Test

@@ -1086,7 +1086,8 @@ class StackIT {
     CheckPacks.Released released = CheckPacks.packs(files);
     String releaseImage = settingOf("OFF_DEPLOY_IMAGE");
     setEnv("OFF_DEPLOY_IMAGE", CheckPacks.image(StackIT::dockerOk, WORK, RELEASE, released));
-    Result before = offDeploy("up");
+    // PROJ-11 AC-3: only upgrade applies another release; the tags have no order, so both ways work
+    Result before = offDeploy("upgrade", "--no-backup");
     assertThat(before.code()).as(before.toString()).isZero();
     String services = runningServices();
 
@@ -1169,7 +1170,7 @@ class StackIT {
     assertThat(supportedDefinitions()).containsAll(digests(released.definitions()));
 
     setEnv("OFF_DEPLOY_IMAGE", releaseImage);
-    Result back = offDeploy("up");
+    Result back = offDeploy("upgrade", "--no-backup");
     assertThat(back.code()).as(back.toString()).isZero();
   }
 

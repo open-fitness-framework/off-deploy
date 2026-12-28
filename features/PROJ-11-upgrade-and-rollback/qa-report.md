@@ -4,9 +4,9 @@
 **Tested on:** 2026-12-28 · **Commit:** the commit before this report on the branch `factory/50`
 
 ## Result
-**Production-ready:** Yes, provided the stack test `BackupIT` is green in CI
-- Acceptance criteria: 19 of 22 passed here; AC-7, AC-8 and AC-15 need a real stack and are only proven by `BackupIT` in CI
-- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (two Low found and fixed)
+**Production-ready:** Yes, provided the stack tests are green in CI on the final commit
+- Acceptance criteria: 22 of 22 passed: 19 here; AC-7, AC-8 and AC-15 need a real stack and passed in `BackupIT` in CI on commit `f63cb89` (run 52352057725), since when only tests and this report have changed
+- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (three Low found and fixed)
 
 **How it was tested:** this environment has no Docker daemon. The commands ran in full, including the handover from one release to the other, against a simulated Docker (`UpgradeCommandsTest`), which records every Docker call and the release `.env` named at that moment. The folder rules ran on a folder written by `main` before this feature (`CompatibilityTest`). Refusals that need no Docker were also tried by hand with the built JAR.
 
@@ -17,15 +17,15 @@
 - ✅ AC-4: on the same release nothing changes, exit 0
 - ✅ AC-5: `RELEASE_OLDER` (names `rollback`), `MAJOR_VERSION_DIFFERS`, `VERSION_INVALID`, `RELEASE_NOT_FOUND`
 - ✅ AC-6: the order of the Docker calls is check, pull, backup, release line, migrations, restart, wait
-- ⏳ AC-7: the order is right (no call changes a running service before the backup is finished); that a real stack answers meanwhile is measured by `BackupIT`
-- ⏳ AC-8: the folder's files keep every byte but the release line, and no secret changes; reports, evidence, definitions, policies, client tokens, pack and override are compared by `BackupIT`
+- ✅ AC-7: the order is right (no call changes a running service before the backup is finished); that a real stack answers meanwhile is measured by `BackupIT` in CI
+- ✅ AC-8: the folder's files keep every byte but the release line, and no secret changes; reports, evidence, definitions, policies, client tokens, pack and override are compared by `BackupIT` in CI
 - ✅ AC-9: `BACKUP_OFF` with the setting and the option; `--no-backup` upgrades and says that there is no way back
 - ✅ AC-10: `BACKUP_FAILED`, no service touched, `.env` unchanged
 - ✅ AC-11: several wrong settings, a wrong pack list, a missing pack and an image that cannot be pulled are reported before the backup, together where they occur together
 - ✅ AC-12: `UPGRADE_FAILED`, exit 1, with the step or service, the log command and both ways on
 - ✅ AC-13: the second `upgrade` continues without another backup; `rollback` still goes to the first one
 - ✅ AC-14: release, time and age of the backup and the loss are printed, exit 2, nothing changed
-- ⏳ AC-15: the steps, the release line and the final state are right; the same bytes in a real stack are compared by `BackupIT`
+- ✅ AC-15: the steps, the release line and the final state are right; the same bytes in a real stack are compared by `BackupIT` in CI
 - ✅ AC-16: no upgrade, `--no-backup`, already rolled back, backup gone: each with its reason
 - ✅ AC-17: the retention keeps the backup for 30 days or until the next upgrade has succeeded
 - ✅ AC-18: a setting the previous release does not know is named before the stack stops
@@ -57,6 +57,7 @@ AC-20 and AC-21 were tested with settings registered in the test, because no set
 ## Bugs
 - **B-1 (Low, fixed):** with an unusable check pack and an image that could not be pulled, only the first was reported (AC-11) · now both are, with a test
 - **B-2 (Low, fixed):** found by the acceptance (F-1): when the registry no longer had the previous release's image, `rollback` exited 2 with the advice for a mistyped version (EC-8) · now exit 4 with `IMAGE_NOT_FOUND`, with a test; `upgrade` still exits 2 with `RELEASE_NOT_FOUND` (AC-5)
+- **B-3 (Low, test only, fixed):** found by CI: `StackIT` (PROJ-9) changed the release line in `.env` by hand and ran `up`, which AC-3 now refuses (`RELEASE_CHANGED`); three later tests failed only because the line stayed changed · the test now switches with `upgrade --no-backup`, and `UpgradeCommandsTest` covers the same switch between two builds whose tags are no versions
 
 ## Security
 - No open findings.
@@ -66,8 +67,8 @@ AC-20 and AC-21 were tested with settings registered in the test, because no set
 - `secrets/.release.json` holds no secret, has mode `0600`, is not in git and not in a backup. A damaged one is refused, never guessed.
 
 ## Automated Tests
-- Unit and integration tests of the CLI: 270, all green; new: `UpgradeCommandsTest` (15), `CompatibilityTest` (7), additions to `BackupServiceTest` and `DockerCliTest`. Coverage checks met.
-- E2E: `BackupIT` with two releases, compiled here, runs in CI.
+- Unit and integration tests of the CLI: 271, all green; new: `UpgradeCommandsTest` (16), `CompatibilityTest` (7), additions to `BackupServiceTest` and `DockerCliTest`. Coverage checks met.
+- E2E: `BackupIT` with two releases and `StackIT`, compiled here, run in CI. `BackupIT` was green in CI on commit `f63cb89` (7 of 7, run 52352057725); the correction of `StackIT` has not run against a real stack yet.
 
 ## Screenshots
 None, off-deploy has no graphical interface.
