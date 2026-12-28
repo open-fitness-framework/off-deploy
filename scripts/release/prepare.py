@@ -195,7 +195,8 @@ def write_back(copy: Path, root: Path, names: list[str]) -> list[str]:
         for name in done:
             content = before[name]
             if content is None:
-                (root / name).unlink(missing_ok=True)
+                if (root / name).is_file():
+                    (root / name).unlink()
             else:
                 (root / name).write_bytes(content)
         raise Failure(f"the files cannot be written: {problem}") from problem
