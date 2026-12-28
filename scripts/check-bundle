@@ -82,6 +82,13 @@ for config in "$work/domain.json" "$work/local.json" "$work/packs.json"; do
              "OFE_CHECK_PARALLELISM", "OFE_PLUGIN_DIR", "OFE_PLUGIN_ALLOWLIST",
              "OFE_ARTIFACT_DIRS"]) == []
         and ([.volumes[] | select(.source == "ofe-jobs" and .read_only != true)] | length) == 1)'
+  expect "$config" "ofe and runner run one released OFE, 0.4.0 or later, pinned by its digest" \
+    '.services.runner.image == .services.ofe.image
+      and (.services.ofe.image
+        | capture("^ghcr[.]io/open-fitness-framework/off-engine:(?<v>[0-9]+[.][0-9]+[.][0-9]+)@sha256:[0-9a-f]{64}$")
+        | .v | split(".") | map(tonumber)) >= [0, 4, 0]'
+  expect "$config" "no download setting: the OFE keeps its block of private addresses" \
+    '[.services[] | .environment // {} | keys[] | select(startswith("OFE_DOWNLOAD_"))] == []'
   expect "$config" "ofe and runner carry the same revision label" \
     '.services.ofe.labels == .services.runner.labels
       and .services.ofe.labels["org.open-fitness-framework.off-deploy.ofe-revision"] != null'
@@ -92,8 +99,14 @@ for config in "$work/domain.json" "$work/local.json" "$work/packs.json"; do
 done
 expect "$work/local.json" "local mode gives the OFE the internal CA for the OFC" \
   '.services.ofe.environment.OFE_OFC_CA_FILE == "/run/caddy-ca/root.crt"'
+expect "$work/local.json" "local mode gives the OFE the internal CA for the token server's keys" \
+  '.services.ofe.environment.OFE_GATEWAY_CA_FILE == "/run/caddy-ca/root.crt"
+    and any(.services.ofe.volumes[];
+      .source == "caddy-ca" and .target == "/run/caddy-ca" and .read_only == true)'
 expect "$work/domain.json" "domain mode gives the OFE no CA file" \
-  '.services.ofe.environment.OFE_OFC_CA_FILE == null'
+  '.services.ofe.environment | has("OFE_OFC_CA_FILE") or has("OFE_GATEWAY_CA_FILE") | not'
+expect "$work/local.json" "both modes run the same OFE" \
+  ".services.ofe.image == $(jq .services.ofe.image "$work/domain.json")"
 for config in "$work/domain.json" "$work/local.json"; do
   expect "$config" "the OFC and the OVA may fetch the OFE's issuer keys through the proxy" \
     '(.services.ofc.environment.OFC_FETCH_ALLOWED_HOSTS | split(",")

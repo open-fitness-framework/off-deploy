@@ -356,8 +356,9 @@ class StackCommandsTest {
     assertThat(out.toString())
         .contains(
             "Engine         https://ofe.localhost:18443/",
-            "Engine: job API not available in local mode yet: the OFE cannot verify the token"
-                + " server's keys.");
+            "Local mode: reports of this stack are for trying OFF out only, because their issuer"
+                + " https://ofe.localhost:18443/ cannot be reached from other machines.\n")
+        .doesNotContain("job API");
     String first =
         commands
             .environments
@@ -427,6 +428,10 @@ class StackCommandsTest {
     Files.delete(folder.resolve(IssuerRecord.FILE));
     err.getBuffer().setLength(0);
     assertThat(run("up")).as(err.toString()).isZero();
+    // PROJ-8 AC-9: nothing about local mode in domain mode
+    assertThat(out.toString())
+        .contains("The stack is ready.")
+        .doesNotContain("Local mode", "job API");
 
     String kid = OfeSigningKey.kid(key);
     assertThat(kid).startsWith("https://ofe.example.org/#key-");
@@ -637,7 +642,7 @@ class StackCommandsTest {
         "http://ofe:8080/health",
         new ServiceProbe.Response(
             200,
-            "{\"status\":\"degraded\",\"version\":\"0.3.0\",\"checks\":{\"runner\":{\"status\":"
+            "{\"status\":\"degraded\",\"version\":\"0.4.0\",\"checks\":{\"runner\":{\"status\":"
                 + "\"up\",\"critical\":true},\"ofc\":{\"status\":\"down\",\"critical\":false,"
                 + "\"error\":\"artifacts: 401\"}}}"));
     answers.put(
