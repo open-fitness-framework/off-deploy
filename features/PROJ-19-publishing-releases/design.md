@@ -84,3 +84,10 @@ At the load from the spec (a release every few weeks, a handful of update pull r
 - **Decision:** the published image is tested unchanged, with the real check pack from GitHub | **Simpler alternative:** add the test's stand-in for GitHub to it | **Why not enough:** the stand-in is compiled against today's code and would break with an older release. If GitHub cannot be reached, a normal run goes on without the pack and warns, a release run fails, as PROJ-12 decided (2026-12-28)
 - **Decision:** release scripts in Python | **Simpler alternative:** shell, as the host wrapper | **Why not enough:** editing a changelog and reading scan reports in shell is hard to test; the component needs Python on the same machines anyway (2026-12-28)
 - **Decision:** the scan runs after the build stage, not beside it | **Simpler alternative:** both at once, some minutes faster | **Why not enough:** a wrong tag has to stop everything (AC-7) (2026-12-28)
+
+## Implementation
+- `scripts/check-bundle` also refuses the tag `latest`, which has the right form but no version.
+- `prepare.py` takes the release component from GitHub, in the version `release.yml` calls, so both use the same rules for versions and changelog.
+- The upgrade test starts a stack of its own on the older release with a new backup target; the tests of the S3 target and of 10,000 files go on with that stack.
+- If the registry refuses anonymous access although there is a GitHub release, the upgrade test fails and asks to make the package public, instead of quietly testing with two images of the build.
+- `off-deploy version` prints `off-deploy X.Y.Z (commit <sha>)` from the image's own variables.

@@ -2,8 +2,8 @@
 # The off-deploy release image: the CLI's runnable JAR (with the token server), the Docker CLI and the
 # Compose plugin, restic and the PostgreSQL client (PROJ-10). Default command: the token server. Every CLI command runs from this image.
 # Base images are pinned by digest; Docker CLI, Compose, restic and the PostgreSQL client by version and
-# SHA-256 (Dependabot / Renovate
-# keep them current). Only linux/amd64 is built (.factory/delivery.json).
+# SHA-256. Dependabot updates the base images; the tools are updated by hand (docs/operations.md,
+# section 8). Only linux/amd64 is built (.factory/delivery.json).
 
 # Build stage: Maven on the build platform; tests and quality gates run in CI, not here.
 FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build

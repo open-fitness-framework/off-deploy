@@ -19,7 +19,7 @@ A deployment folder of an earlier release of the same major version must work wi
 
 ## Consequences
 - Code reads settings only through the registry's effective values, never by name from the file.
-- `src/test/resources/previous-release/` of `off-deploy-cli` holds a folder of the previous release; a release that changes the folder's format adds its predecessor's.
+- `src/test/resources/previous-release/` of `off-deploy-cli` holds a folder of the previous release; since PROJ-19 every release replaces it with its own ([decision](PROJ-19-every-release-leaves-its-folder-as-test-data.md)).
 
 ## Check
 - `CompatibilityTest` checks the previous release's folder with the current release.
