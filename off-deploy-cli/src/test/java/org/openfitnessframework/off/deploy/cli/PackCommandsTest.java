@@ -513,7 +513,7 @@ class PackCommandsTest {
             new Case(
                 "PACK_NEEDS_NEWER_OFE",
                 1,
-                "needs the OFE 0.10.0 or later, but this off-deploy release has the OFE 0.3.0",
+                "needs the OFE 0.10.0 or later, but this off-deploy release has the OFE 0.4.0",
                 () -> publish(demo("2.0.0").describe("minimumOfeVersion", "0.10.0"))),
             new Case("GITHUB_UNREACHABLE", 4, "HTTP 403", () -> github.failure = 403),
             new Case("GITHUB_UNREACHABLE", 4, "HTTP 502", () -> github.failure = 502))) {
@@ -870,13 +870,13 @@ class PackCommandsTest {
   void aPackForALaterOfeStopsCheckAndUp() throws Exception {
     // as after going back to an earlier off-deploy release: the folder has the pack already
     TestPack pack = demo("1.0.0");
-    pack.describe("minimumOfeVersion", "0.4.0");
+    pack.describe("minimumOfeVersion", "0.10.0");
     String sums = github.publish(pack, SIGSTORE).sums();
     Files.writeString(
         folder.resolve("packs.yaml"),
         "packs:\n  - name: " + DEMO + "\n    version: 1.0.0\n    sha256sums: \"" + sums + "\"\n");
     assertThat(run("up")).isEqualTo(2);
-    assertThat(err.toString()).contains("PACK_NEEDS_NEWER_OFE", "0.4.0", "0.3.0");
+    assertThat(err.toString()).contains("PACK_NEEDS_NEWER_OFE", "0.10.0", "0.4.0");
     assertThat(run("check")).isEqualTo(2);
     assertThat(out + err.toString()).contains("PACK_NEEDS_NEWER_OFE");
   }

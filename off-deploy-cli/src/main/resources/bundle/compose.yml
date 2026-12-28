@@ -24,8 +24,8 @@ x-ofc-database: &ofc-database
   OFC_DATABASE_USER: ofc
   OFC_DATABASE_PASSWORD_FILE: /run/secrets/ofc-db-password
 
-# The OFE 0.3.0 (off-engine); ofe and runner always run the same image (runner protocol v5).
-x-ofe-image: &ofe-image ghcr.io/open-fitness-framework/off-engine:0.3.0@sha256:48e450fb88b006dfba53fda7022621f9007cd5e10abe34270cc8efc8d493d4ae
+# The OFE 0.4.0 (off-engine); ofe and runner always run the same image (runner protocol v5).
+x-ofe-image: &ofe-image ghcr.io/open-fitness-framework/off-engine:0.4.0@sha256:fcadd69105ee19b03201fb560fbc23ebfddfd98a3c13363b2b4f556d69c2fe92
 
 # ofe and runner carry the revision of both services' configuration, which the CLI computes from
 # Compose's hashes of the two, so a change of either recreates both together (PROJ-7, AC-7).
@@ -155,8 +155,8 @@ services:
     logging: *logging
 
   # Local mode: copies the root certificate of the proxy's internal CA (never its key) into the
-  # volume caddy-ca, which the token server trusts for jwks-published, the OFE for the OFC, and the
-  # OFC and the OVA for the OFE's issuer keys.
+  # volume caddy-ca, which the token server trusts for jwks-published, the OFE for the token
+  # server's keys and the OFC, and the OFC and the OVA for the OFE's issuer keys.
   ca-export:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["steps"]
@@ -243,10 +243,10 @@ services:
     logging: *logging
 
   # The OFE (off-engine) with its documented settings only: issuer and public URL from its host
-  # name, tokens of the stack's token server (its JWKS through the proxy, which needs public
-  # certificates: in local mode the job API answers 503 GATEWAY_JWKS_UNAVAILABLE), every report and
-  # its own artifacts published to the stack's OFC with evidence links at the OFC. Its heap is half
-  # of OFE_MEMORY.
+  # name, tokens of the stack's token server (its JWKS through the proxy; compose.local.yml adds the
+  # internal CA), every report and its own artifacts published to the stack's OFC with evidence links
+  # at the OFC. Its heap is half of OFE_MEMORY. No download setting: the OFE keeps its block of
+  # private and loopback addresses for job data.
   ofe:
     image: *ofe-image
     restart: unless-stopped

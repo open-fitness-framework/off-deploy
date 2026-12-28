@@ -1,10 +1,11 @@
 # Added by the CLI in local mode (MODE=local): the services trust the proxy's internal CA, through
 # the root certificate ca-export copies into the volume caddy-ca (never the CA's key): the OFE for
-# the OFC, the OFC and the OVA for the OFE's issuer keys. In domain mode none of these settings is
-# set at all: the proxy has public certificates.
+# the token server's keys and the OFC, the OFC and the OVA for the OFE's issuer keys. In domain mode
+# none of these settings is set at all: the proxy has public certificates.
 services:
   ofe:
     environment:
+      OFE_GATEWAY_CA_FILE: /run/caddy-ca/root.crt
       OFE_OFC_CA_FILE: /run/caddy-ca/root.crt
     volumes:
       - caddy-ca:/run/caddy-ca:ro

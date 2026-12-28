@@ -42,10 +42,6 @@ public final class Stack {
   /** The services whose container's health counts for readiness, without an HTTP probe. */
   static final List<String> CONTAINERS = List.of("proxy", "postgres", "runner", "token-refresh");
 
-  /** The note {@code up} prints in local mode, until the OFE can trust the internal CA. */
-  static final String LOCAL_JOB_NOTE =
-      "job API not available in local mode yet: the OFE cannot verify the token server's keys";
-
   /** Checks or prepares something right before the services start; returns an error or null. */
   @FunctionalInterface
   public interface BeforeStart {
@@ -341,7 +337,10 @@ public final class Stack {
     out.println(String.format("%-14s %stoken", "Token endpoint", environment.url("auth")));
     out.println(String.format("%-14s %s.well-known/jwks.json", "JWKS", environment.url("auth")));
     if (environment.local()) {
-      out.println("Engine: " + LOCAL_JOB_NOTE + ".");
+      out.println(
+          "Local mode: reports of this stack are for trying OFF out only, because their issuer "
+              + environment.url("ofe")
+              + " cannot be reached from other machines.");
       out.println(
           "Local mode: trust the certificates with off-deploy ca (see the operator guide).");
     }
