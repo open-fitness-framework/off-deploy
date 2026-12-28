@@ -11,6 +11,10 @@
 # (the services' docs/operations.md). Secrets are files in secrets/ (mode 0600, owner 10001), mounted
 # one by one; the token server mounts secrets/ as a folder because `token rotate` replaces its key
 # file by renaming.
+#
+# Images are pinned by tag and digest, written out as `image: name:tag@digest` at every service that
+# uses them: Dependabot updates only such lines, and all of one image together, never an anchor or a
+# variable (PROJ-19). ofe and runner always run the same image (runner protocol v5).
 
 x-logging: &logging
   # Docker keeps the JSON log lines with rotation (docs/operations.md, section 8)
@@ -23,9 +27,6 @@ x-ofc-database: &ofc-database
   OFC_DATABASE_URL: jdbc:postgresql://postgres:5432/ofc
   OFC_DATABASE_USER: ofc
   OFC_DATABASE_PASSWORD_FILE: /run/secrets/ofc-db-password
-
-# The OFE 0.4.0 (off-engine); ofe and runner always run the same image (runner protocol v5).
-x-ofe-image: &ofe-image ghcr.io/open-fitness-framework/off-engine:0.4.0@sha256:fcadd69105ee19b03201fb560fbc23ebfddfd98a3c13363b2b4f556d69c2fe92
 
 # ofe and runner carry the revision of both services' configuration, which the CLI computes from
 # Compose's hashes of the two, so a change of either recreates both together (PROJ-7, AC-7).
@@ -65,7 +66,7 @@ services:
   # One PostgreSQL for the OFC and the OVA, each with its own database and role. It runs as 10001,
   # the owner of every secret file; the image supports any user. Reached only on the network "db".
   postgres:
-    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     restart: unless-stopped
     user: "10001:10001"
     environment:
@@ -184,7 +185,7 @@ services:
   # volume is its only writable place) and only check settings. Sized by the OFE's rule: its heap
   # 512 MiB plus two check workers of 768 MiB (built-in checks and one plug-in).
   runner:
-    image: *ofe-image
+    image: ghcr.io/open-fitness-framework/off-engine:0.4.0@sha256:fcadd69105ee19b03201fb560fbc23ebfddfd98a3c13363b2b4f556d69c2fe92
     restart: unless-stopped
     command: ["ofe", "runner"]
     user: "10002:10001"
@@ -252,7 +253,7 @@ services:
   # at the OFC. Its heap is half of OFE_MEMORY. No download setting: the OFE keeps its block of
   # private and loopback addresses for job data.
   ofe:
-    image: *ofe-image
+    image: ghcr.io/open-fitness-framework/off-engine:0.4.0@sha256:fcadd69105ee19b03201fb560fbc23ebfddfd98a3c13363b2b4f556d69c2fe92
     restart: unless-stopped
     command: ["ofe", "serve"]
     read_only: true
