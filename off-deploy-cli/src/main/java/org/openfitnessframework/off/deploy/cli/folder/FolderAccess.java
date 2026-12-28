@@ -204,6 +204,135 @@ public final class FolderAccess {
     }
   }
 
+  /**
+   * Takes a lock without waiting. Not a second lock of the deployment folder: the backup service
+   * keeps its own runs apart with it, in its own volume.
+   *
+   * @param file the lock file; created when missing
+   * @return the lock, or null if another process holds it; closing it releases the lock
+   * @throws IOException if the lock file cannot be created or locked
+   */
+  public static java.io.@Nullable Closeable tryLock(Path file) throws IOException {
+    FileChannel channel =
+        FileChannel.open(
+            file,
+            Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE),
+            PosixFilePermissions.asFileAttribute(Secret.PRIVATE));
+    FileLock lock;
+    try {
+      lock = channel.tryLock();
+    } catch (OverlappingFileLockException e) {
+      lock = null;
+    } catch (IOException | RuntimeException e) {
+      channel.close();
+      throw e;
+    }
+    if (lock == null) {
+      channel.close();
+      return null;
+    }
+    FileLock held = lock;
+    return () -> {
+      held.release();
+      channel.close();
+    };
+  }
+
+  /**
+   * Creates {@code secrets/} with mode {@code 0700} and owner {@code 10001:10001} unless it exists,
+   * e.g. on a new host before {@code setup} has run.
+   *
+   * @param folder the deployment folder
+   * @param findings receives an error
+   * @return whether the folder is there
+   */
+  public boolean createSecrets(Path folder, List<Finding> findings) {
+    try {
+      SecretFiles.createFolder(folder, tools);
+      return true;
+    } catch (WriteFailure e) {
+      findings.add(e.finding());
+      return false;
+    }
+  }
+
+  /**
+   * Generates a registered secret unless its file exists.
+   *
+   * @param folder the deployment folder
+   * @param name the secret's file name
+   * @param random the source of randomness
+   * @param now the time
+   * @param findings receives an error
+   * @return whether the secret is there
+   */
+  public boolean generateMissing(
+      Path folder,
+      String name,
+      java.security.SecureRandom random,
+      java.time.Instant now,
+      List<Finding> findings) {
+    Path secrets = folder.resolve(SecretFiles.FOLDER);
+    Path file = secrets.resolve(name);
+    if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+      return true;
+    }
+    Secret secret =
+        tools.registry().secrets().stream()
+            .filter(s -> s.fileName().equals(name) && s.generated())
+            .findFirst()
+            .orElseThrow();
+    try {
+      SecretFiles.writeOne(secrets, file, secret, tools, new Secret.Context(random, Map.of(), now));
+      return true;
+    } catch (WriteFailure e) {
+      findings.add(e.finding());
+      return false;
+    }
+  }
+
+  /**
+   * Checks the settings of one group and the secrets the operator provides for them, for a command
+   * that uses them without a whole {@code check}.
+   *
+   * @param folder the deployment folder
+   * @param values every registered setting's value
+   * @param group the group
+   * @param secrets the file names of the secrets
+   * @param findings receives the errors
+   */
+  public void checkGroup(
+      Path folder,
+      Map<String, String> values,
+      SettingsGroup group,
+      List<String> secrets,
+      List<Finding> findings) {
+    for (Setting setting : tools.registry().settings()) {
+      String value = values.getOrDefault(setting.name(), "");
+      String broken = setting.group().equals(group) ? setting.check(value) : null;
+      if (broken != null) {
+        findings.add(
+            Finding.error(
+                "SETTING_INVALID",
+                setting.name()
+                    + " is "
+                    + (value.isEmpty() ? "empty" : value)
+                    + ", but it must "
+                    + broken
+                    + ". Fix it in .env"));
+      }
+    }
+    for (Secret secret : tools.registry().secrets()) {
+      if (secrets.contains(secret.fileName())
+          && secret.requiredBy(values)
+          && !Files.isRegularFile(
+              folder.resolve(SecretFiles.FOLDER).resolve(secret.fileName()),
+              LinkOption.NOFOLLOW_LINKS)) {
+        findings.add(SecretFiles.missingOperatorSecret(secret));
+      }
+    }
+  }
+
   private static java.io.Closeable lockFile(Path folder) throws IOException {
     FileChannel channel =
         FileChannel.open(
@@ -288,6 +417,25 @@ public final class FolderAccess {
       findings.add(WriteFailure.notWritable(file).finding());
       return false;
     }
+  }
+
+  /**
+   * Writes a restored file whole with the mode and owner it had.
+   *
+   * @param file the file
+   * @param content the content
+   * @param mode the mode
+   * @param owner the owner
+   * @param findings receives an error
+   * @return whether the file was written
+   */
+  public boolean writeRestored(
+      Path file,
+      byte[] content,
+      Set<PosixFilePermission> mode,
+      FileOwners.Owner owner,
+      List<Finding> findings) {
+    return write(file, content, mode, owner, false, findings);
   }
 
   private boolean write(

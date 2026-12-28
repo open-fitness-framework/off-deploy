@@ -282,7 +282,7 @@ class StackRegistrationTest {
 
     Report report = check(dir);
     assertThat(report.exitCode()).isZero();
-    assertThat(codes(report)).containsExactly("OPERATOR_DETAILS_MISSING");
+    assertThat(codes(report)).containsExactly("OPERATOR_DETAILS_MISSING", "BACKUP_OFF");
     assertThat(messages(report)).contains("OPERATOR_NAME, LEGAL_NOTICE_URL, PRIVACY_URL are empty");
 
     set(dir, "HTTPS_PORT", "8443", "OPERATOR_NAME", "Example", "PRIVACY_URL", "https://e.org/p");
@@ -292,7 +292,7 @@ class StackRegistrationTest {
         .contains("MODE=domain needs HTTP_PORT=80 and HTTPS_PORT=443", "LEGAL_NOTICE_URL is empty");
 
     set(dir, "HTTPS_PORT", "443", "LEGAL_NOTICE_URL", "https://e.org/l");
-    assertThat(check(dir).all()).isEmpty();
+    assertThat(codes(check(dir))).containsExactly("BACKUP_OFF");
   }
 
   // AC-9 (URLs carry HTTPS_PORT), EC-4

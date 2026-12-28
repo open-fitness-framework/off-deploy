@@ -114,6 +114,9 @@ final class SecretSetCommand extends FolderCommand implements Callable<Integer> 
       }
       Path secrets = opened.folder().resolve("secrets");
       Path file = secrets.resolve(name);
+      if (!access().createSecrets(opened.folder(), findings)) {
+        return report();
+      }
       try (java.io.Closeable lock = FolderAccess.lock(secrets)) {
         if (!access().writeSecret(file, value, findings)) {
           return report();

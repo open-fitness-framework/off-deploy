@@ -10,5 +10,8 @@ The Compose files of the stack. The CLI copies them into a temporary folder of i
 - `compose.plugins.yml`: added when an installed pack has a JAR: the plug-in directory and its exact allowlist for `ofe` and `runner`.
 - `compose.artifacts.yml`: added when an installed pack has an artifacts archive: the artifact directories for `ofe` and `runner`.
 - `compose.definitions.yml`: added when there are pack definitions: the definitions directory of the OVA.
+- `compose.backup.yml`: added when `BACKUP_TARGET` is set: the service `backup` (daily backups with restic) and its volume `backup-state`.
+- `compose.backup-folder.yml`: added when the target is a folder on the host: its mount.
+- `compose.restore.yml`: added only for the steps of `off-deploy restore`: the data volumes and the folder writable for them.
 
 `scripts/check-bundle` renders them with every variable the CLI sets (check `compose-bundle`).

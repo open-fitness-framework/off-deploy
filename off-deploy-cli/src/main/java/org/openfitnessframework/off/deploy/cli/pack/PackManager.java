@@ -166,6 +166,17 @@ public final class PackManager {
     }
   }
 
+  /**
+   * Makes every pack of {@code packs.yaml} wait to be published again by the next {@code up},
+   * because a restored OFC may not know its definitions (PROJ-10).
+   *
+   * @param folder the deployment folder
+   * @throws IOException if the note cannot be removed
+   */
+  public static void forgetApplied(Path folder) throws IOException {
+    Files.deleteIfExists(folder.resolve(PackStore.FOLDER).resolve(APPLIED));
+  }
+
   // state
 
   private @Nullable PacksFile note(String name) {

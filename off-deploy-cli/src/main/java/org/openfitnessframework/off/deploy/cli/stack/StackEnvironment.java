@@ -66,9 +66,29 @@ public record StackEnvironment(
   /** The bundle file for check packs with definitions. */
   public static final String DEFINITIONS = "compose.definitions.yml";
 
+  /** The bundle file with the backup service, for a stack with {@code BACKUP_TARGET}. */
+  public static final String BACKUP = "compose.backup.yml";
+
+  /** The bundle file for a {@code BACKUP_TARGET} that is a folder on the host. */
+  public static final String BACKUP_FOLDER = "compose.backup-folder.yml";
+
+  /** The bundle file that lets the steps of a restore write. */
+  public static final String RESTORE = "compose.restore.yml";
+
   /** Every bundle file. */
   static final List<String> BUNDLE =
-      List.of(BASE, LOCAL, S3, METRICS, PACKS, PLUGINS, ARTIFACTS, DEFINITIONS);
+      List.of(
+          BASE,
+          LOCAL,
+          S3,
+          METRICS,
+          PACKS,
+          PLUGINS,
+          ARTIFACTS,
+          DEFINITIONS,
+          BACKUP,
+          BACKUP_FOLDER,
+          RESTORE);
 
   /** The file the CLI writes the set operator details to, in its working folder. */
   public static final String OPERATOR_ENV = "ofc-operator.env";
@@ -158,6 +178,13 @@ public record StackEnvironment(
     if (StackRegistration.ON.equals(values.get(StackRegistration.METRICS))) {
       files.add(METRICS);
     }
+    String backupTarget = values.getOrDefault("BACKUP_TARGET", "");
+    if (!backupTarget.isEmpty()) {
+      files.add(BACKUP);
+      if (backupTarget.startsWith("/")) {
+        files.add(BACKUP_FOLDER);
+      }
+    }
     return new StackEnvironment(project, opened.folder(), values, hosts, variables, files);
   }
 
@@ -187,6 +214,17 @@ public record StackEnvironment(
     Map<String, String> allVariables = new LinkedHashMap<>(variables);
     allVariables.putAll(moreVariables);
     return new StackEnvironment(project, folder, values, hosts, allVariables, allFiles);
+  }
+
+  /**
+   * The same environment without the backup service.
+   *
+   * @return the environment
+   */
+  public StackEnvironment withoutBackup() {
+    List<String> others = new ArrayList<>(files);
+    others.removeAll(List.of(BACKUP, BACKUP_FOLDER));
+    return new StackEnvironment(project, folder, values, hosts, variables, others);
   }
 
   /**

@@ -20,6 +20,9 @@ import picocli.CommandLine.Command;
       ConfigCommand.class,
       SecretCommand.class,
       PackCommand.class,
+      BackupCommand.class,
+      RestoreCommand.class,
+      BackupServiceCommand.class,
       TokenCommand.class,
       ClientCommand.class,
       WrapperCommand.class
