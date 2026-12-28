@@ -12,6 +12,12 @@
 
 **First CI run of BackupIT:** 2 of 5 tests passed (backup to a folder; 10,000 files). The other three (same stack, new host, S3) failed on a wrong expectation of the test: after the restore it asked the OFE's job API for the report. The OFE keeps jobs in memory and forgets them at every restart, as its `docs/operations.md`, section 3, says; the reports stay in its data volume. The test now compares the report files in that volume, for the reports that must be there and for those that must be gone. The product code did not change. The checks after that point in the three tests have not run yet.
 
+**After the first acceptance** (on `f815bb8`; `BackupIT` was green there, 5 of 5): two findings, both fixed.
+- *EC-3:* a record that vanished while it was read made the backup fail, because the output of a program with an exit code other than 0 was dropped, and with it the id of the snapshot. Tested with the real restic 0.20.0 while 4,000 files were deleted one by one: when restic ends with 3, the snapshot is now named; the old code fails there with the reported error. The fake restic of the unit tests now ends with 3 through a real process.
+- *AC-13:* PostgreSQL's first start, which every restore runs, showed the database passwords on `psql`'s command line and in the environment. `initdb` and `psql` now read them from their files. Tested with the start script and programs of the pinned PostgreSQL image, run as processes without a container, while all processes were watched: the old bundle shows all three passwords, the new one none. The three roles log in with their passwords, `ofc` cannot open `ova`, and the placeholder is no valid password.
+
+The changed first start inside a container has not run yet; `BackupIT` does that in CI and now also searches the container's processes for the passwords.
+
 ## Acceptance Criteria
 - ✅ AC-1: settings and defaults in new and existing folders (unit)
 - ✅ AC-2: no service without a target; `BACKUP_OFF` only in domain mode, exit code unchanged (unit, bundle)
@@ -25,7 +31,7 @@
 - ✅ AC-10: unreachable target, wrong password and failed dump named; earlier backups kept, the unfinished one not listed (unit, trial)
 - ✅ AC-11: last and next backup, degraded after a failure or 36 hours, exit code 0 (unit)
 - ✅ AC-12: table and `--json`, newest first, with a stopped stack (unit)
-- ✅ AC-13: credentials reach restic and the PostgreSQL client only as files; not in arguments, environment or output (unit); BackupIT searches every command's output
+- ✅ AC-13: credentials reach restic and the PostgreSQL client only as files; not in arguments, environment or output (unit); PostgreSQL's first start shows no password (trial, bundle); BackupIT searches every command's output and the processes of PostgreSQL's first start
 - ✅ AC-14: `STACK_RUNNING` (unit)
 - ✅ AC-15: says what would be lost, exits 2, changes nothing (unit)
 - ⏳ AC-16: files, modes, owners and databases come back exactly, newer ones are gone (unit, trial); with the real services only in BackupIT
@@ -40,7 +46,7 @@
 ## Edge Cases
 - ✅ EC-1: `BACKUP_RUNNING` (unit)
 - ✅ EC-2: unfinished parts are not listed; a dead container's lock is removed (unit, trial)
-- ✅ EC-3: a file that vanishes while it is read is no error (unit)
+- ✅ EC-3: a file that vanishes while it is read is no error (unit, trial)
 - ✅ EC-4: behaviour of the OFE, nothing to build; not tested
 - ✅ EC-5: missing folder named and never created; full disk named (unit, missing folder also in the trial)
 - ✅ EC-6: a new repository at a new target (unit)
@@ -57,7 +63,7 @@
 - AC-4: 7168 MiB (limit 7168 MiB) · Method: sum of `mem_limit` in the rendered configuration
 
 ## Bugs
-- None open. Found and fixed while testing: a wait of up to a minute for an unreachable S3 store (now 30 s), and restic's internal prefixes in error causes.
+- None open. Found by the acceptance and fixed: EC-3 and AC-13, see above. Found and fixed while testing: a wait of up to a minute for an unreachable S3 store (now 30 s), and restic's internal prefixes in error causes.
 
 ## Security
 - No findings. The service has no Docker socket and no port, a read-only root and read-only data; its only capability is `DAC_OVERRIDE`. `restore <id>` passes on only an id that it found in the list. Values from `.env` are never run through a shell.
@@ -65,7 +71,7 @@
 - Not checked here: the vulnerability scan of the image with restic; it runs in CI.
 
 ## Automated Tests
-- Unit: 244 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI (first run: 2 green, 3 corrected as described above)
+- Unit: 245 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI (first run: 2 green, 3 corrected as described above)
 
 ## Screenshots
 None; the feature has no web interface.
