@@ -248,4 +248,46 @@ class DockerCliTest {
     assertThat(owners.owner(file)).isEqualTo(mine);
     assertThat(FolderTools.system(Map.of()).registry().settings()).isNotEmpty();
   }
+
+  // PROJ-11
+
+  @Test
+  void aMissingReleaseDiffersFromAnUnreachableRegistry() {
+    ImageReference image =
+        java.util.Objects.requireNonNull(ImageReference.parse("ghcr.io/x/off-deploy:9.9.9"));
+    Map<String, DockerHost.DockerException.Kind> messages =
+        Map.of(
+            "Error response from daemon: manifest unknown",
+            DockerHost.DockerException.Kind.NOT_FOUND,
+            "manifest for ghcr.io/x/off-deploy:9.9.9 not found: manifest unknown: manifest unknown",
+            DockerHost.DockerException.Kind.NOT_FOUND,
+            "Error response from daemon: failed to resolve reference \"x\": x:9.9.9: not found",
+            DockerHost.DockerException.Kind.NOT_FOUND,
+            "Get \"https://ghcr.io/v2/\": dial tcp: lookup ghcr.io: no such host",
+            DockerHost.DockerException.Kind.REGISTRY_UNREACHABLE,
+            "write /var/lib/docker/tmp/x: no space left on device",
+            DockerHost.DockerException.Kind.REGISTRY_UNREACHABLE);
+    messages.forEach((message, kind) ->
+        assertThatThrownBy(
+                () -> new DockerCli(new Answers().answer("pull", 1, "", message), null).pull(image))
+            .isInstanceOfSatisfying(
+                DockerHost.DockerException.class,
+                e -> assertThat(e.kind()).as(message).isEqualTo(kind)));
+  }
+
+  @Test
+  void namesTheImagesOfAStacksContainersAndWhetherOneIsThere() {
+    Answers answers =
+        new Answers()
+            .answer("ps --all --no-trunc", 0, "ofe ghcr.io/x/off-engine:1@" + DIGEST + "\n\n", "")
+            .answer("image inspect --format {{.Id}} ghcr.io/x/off-deploy:1.0.0", 0, "id", "");
+    DockerCli docker = new DockerCli(answers, null);
+
+    assertThat(docker.serviceImages("stack"))
+        .containsExactly(Map.entry("ofe", "ghcr.io/x/off-engine:1@" + DIGEST));
+    assertThat(answers.commands.get(0)).contains("label=com.docker.compose.project=stack");
+    assertThat(docker.has(new ImageReference("ghcr.io/x/off-deploy", "1.0.0", null))).isTrue();
+    assertThat(docker.has(new ImageReference("ghcr.io/x/off-deploy", "2.0.0", null))).isFalse();
+    assertThat(new DockerCli(new Answers(), null).serviceImages("stack")).isEmpty();
+  }
 }

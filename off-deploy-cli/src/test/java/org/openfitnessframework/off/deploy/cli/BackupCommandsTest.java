@@ -191,7 +191,7 @@ class BackupCommandsTest {
 
     Path env = folder().resolve(".env");
     Files.writeString(env, Files.readString(env).replaceAll("(?m)^BACKUP_.*\n", ""));
-    assertThat(run("check")).isEqualTo(2);
+    assertThat(run("check")).as("their defaults apply (PROJ-11, AC-19)").isZero();
     assertThat(run("setup")).isZero();
     assertThat(env).content().contains(defaults);
     assertThat(run("check")).isZero();

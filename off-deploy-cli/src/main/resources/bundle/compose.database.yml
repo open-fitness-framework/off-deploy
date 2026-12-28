@@ -1,0 +1,6 @@
+# Added by the CLI only while `off-deploy upgrade` backs up a stopped stack (PROJ-11, EC-1): the
+# database runs the image of the release the stack last ran with, so that the new release's PostgreSQL
+# touches the data only after the backup.
+services:
+  postgres:
+    image: ${OFF_DEPLOY_DATABASE_IMAGE:?the CLI passes the PostgreSQL image of the previous release}

@@ -13,6 +13,8 @@ import picocli.CommandLine.Command;
       SetupCommand.class,
       CheckCommand.class,
       UpCommand.class,
+      UpgradeCommand.class,
+      RollbackCommand.class,
       DownCommand.class,
       StatusCommand.class,
       LogsCommand.class,

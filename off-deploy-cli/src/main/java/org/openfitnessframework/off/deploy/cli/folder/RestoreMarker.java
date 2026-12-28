@@ -16,6 +16,12 @@ public final class RestoreMarker {
   /** The note's file name in {@code secrets/}. */
   public static final String FILE = ".restore-incomplete";
 
+  /** The code of the error while a rollback is unfinished. */
+  public static final String ROLLBACK_INCOMPLETE = "ROLLBACK_INCOMPLETE";
+
+  /** The code of the error while a restore is unfinished. */
+  public static final String RESTORE_INCOMPLETE = "RESTORE_INCOMPLETE";
+
   private RestoreMarker() {}
 
   private static Path file(Path folder) {
@@ -54,12 +60,40 @@ public final class RestoreMarker {
   }
 
   /**
-   * The error while the note exists.
+   * The error while a rollback is unfinished: only running it again helps (PROJ-11, EC-7).
    *
    * @param folder the deployment folder
-   * @return the error, or null if no restore is unfinished
+   * @return the error, or null if no rollback is unfinished
+   */
+  public static @Nullable Finding rollback(Path folder) {
+    ReleaseRecord.Upgrade upgrade;
+    try {
+      upgrade = ReleaseRecord.read(folder).upgradeIn(ReleaseRecord.State.ROLLING_BACK);
+    } catch (IOException e) {
+      return ReleaseRecord.unreadable();
+    }
+    return upgrade == null
+        ? null
+        : Finding.error(
+            ROLLBACK_INCOMPLETE,
+            "a rollback to the release "
+                + upgrade.from().name()
+                + " did not finish, so the stack's data is incomplete and nothing is started or"
+                + " backed up. Run off-deploy rollback --yes, which starts again from the"
+                + " beginning");
+  }
+
+  /**
+   * The error while a restore or a rollback is unfinished.
+   *
+   * @param folder the deployment folder
+   * @return the error, or null if neither is unfinished
    */
   public static @Nullable Finding finding(Path folder) {
+    Finding rollback = rollback(folder);
+    if (rollback != null) {
+      return rollback;
+    }
     if (!exists(folder)) {
       return null;
     }
@@ -73,7 +107,7 @@ public final class RestoreMarker {
       backup = "latest";
     }
     return Finding.error(
-        "RESTORE_INCOMPLETE",
+        RESTORE_INCOMPLETE,
         "a restore of the backup "
             + backup
             + " did not finish, so the stack's data is incomplete and nothing is started or backed"

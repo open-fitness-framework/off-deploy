@@ -40,7 +40,7 @@ public final class CoreRegistration implements FolderRegistration {
             IMAGE,
             SettingsGroup.RELEASE,
             "The off-deploy release this folder runs, with tag and digest; changed only by"
-                + " off-deploy upgrade",
+                + " off-deploy upgrade and off-deploy rollback",
             "",
             "written by off-deploy setup --image",
             "ghcr.io/open-fitness-framework/off-deploy:1.0.0@sha256:<64 hex digits>",

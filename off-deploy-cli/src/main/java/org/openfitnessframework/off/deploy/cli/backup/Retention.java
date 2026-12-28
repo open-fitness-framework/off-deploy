@@ -26,19 +26,22 @@ final class Retention {
   private Retention() {}
 
   /**
-   * The backups to keep; the newest one always.
+   * The backups to keep; the newest one and the protected ones always. The protected ones do not
+   * count: the others are the same as without them.
    *
    * @param backups the backups of one stack
    * @param keep how many
+   * @param protectedIds the ids of the backups of upgrades (PROJ-11, AC-17)
    * @return the ids of the backups to keep
    */
-  static Set<String> kept(List<Backup> backups, Keep keep) {
+  static Set<String> kept(List<Backup> backups, Keep keep, Set<String> protectedIds) {
     List<Backup> newest =
         backups.stream().sorted(Comparator.comparing(Backup::time).reversed()).toList();
     Set<String> kept = new LinkedHashSet<>();
     if (!newest.isEmpty()) {
       kept.add(newest.get(0).id());
     }
+    newest.stream().map(Backup::id).filter(protectedIds::contains).forEach(kept::add);
     add(kept, newest, keep.daily(), day -> day.toString());
     add(
         kept,

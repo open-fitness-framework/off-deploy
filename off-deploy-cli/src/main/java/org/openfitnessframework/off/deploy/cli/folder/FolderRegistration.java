@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.deploy.cli.folder;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * What a feature adds to the deployment folder: its settings, secrets and rules. Each feature
@@ -27,6 +28,26 @@ public interface FolderRegistration {
   }
 
   /**
+   * The feature's settings that got another name within the major version. The value under the old
+   * name applies, with a warning (PROJ-11, AC-20).
+   *
+   * @return the new name by old name
+   */
+  default Map<String, String> renamed() {
+    return Map.of();
+  }
+
+  /**
+   * The feature's settings that were removed within the major version. They are ignored with a
+   * warning (PROJ-11, AC-21).
+   *
+   * @return what the operator does now, as a sentence without its full stop, by name
+   */
+  default Map<String, String> removed() {
+    return Map.of();
+  }
+
+  /**
    * The feature's checks across settings.
    *
    * @return the rules
@@ -49,8 +70,8 @@ public interface FolderRegistration {
    *
    * @return the content by file name
    */
-  default java.util.Map<String, String> files() {
-    return java.util.Map.of();
+  default Map<String, String> files() {
+    return Map.of();
   }
 
   /**

@@ -89,7 +89,21 @@ public final class Stack {
   private static final java.util.regex.Pattern SETTING_NAME =
       java.util.regex.Pattern.compile("(?:OFE|OFC|OVA|JAVA|HEALTH_TOKEN)_");
 
+  /** Turns the error an upgrade ends with into its own (PROJ-11, AC-12). */
+  @FunctionalInterface
+  public interface Failures {
+    /**
+     * Describes an error.
+     *
+     * @param finding the error
+     * @return the error to report
+     */
+    Finding describe(Finding finding);
+  }
+
   private StackEnvironment environment;
+  private BeforeStart beforeSteps = unchanged -> null;
+  private @Nullable Failures failures;
   private final StackTools tools;
   private final FolderTools folderTools;
   private final Path workDir;
@@ -209,9 +223,60 @@ public final class Stack {
   }
 
   private int fail(Finding finding) {
-    err.println(finding.line() + ".");
+    Finding described = described(finding);
+    err.println(described.line() + ".");
     err.flush();
-    return finding.exitCode();
+    return described.exitCode();
+  }
+
+  /**
+   * An error as {@link #upgrading} describes it.
+   *
+   * @param finding the error or warning
+   * @return the error to report
+   */
+  public Finding described(Finding finding) {
+    return failures == null || finding.level() != Finding.Level.ERROR
+        ? finding
+        : failures.describe(finding);
+  }
+
+  /**
+   * Runs something right before {@link #up} changes data for the first time, when the images are
+   * there and the ports are free.
+   *
+   * @param work the work; its error stops {@code up}
+   */
+  public void beforeSteps(BeforeStart work) {
+    this.beforeSteps = work;
+  }
+
+  /**
+   * From now on this start belongs to an upgrade: errors are described by {@code describe}, and the
+   * container of a failed step is kept for {@code docker logs}.
+   *
+   * @param describe describes the errors
+   */
+  public void upgrading(Failures describe) {
+    this.failures = describe;
+  }
+
+  /** The container of a step during an upgrade. */
+  private String stepContainer(String step) {
+    return environment.project() + "-" + step;
+  }
+
+  private ProcessRunner.Result step(String step) {
+    if (failures == null) {
+      return run(LONG, "run", "--rm", "-T", step);
+    }
+    String container = stepContainer(step);
+    docker(SHORT, "rm", "--force", container); // of an earlier attempt
+    ProcessRunner.Result result = run(LONG, "run", "-T", "--name", container, step);
+    if (result.exitCode() == 0) {
+      docker(SHORT, "rm", "--force", container);
+    }
+    return result;
   }
 
   private static Finding notReady(String code, String message) {
@@ -265,25 +330,17 @@ public final class Stack {
    */
   public int up(Duration timeout, BeforeStart beforeStart, AfterReady afterReady, String change) {
     Instant start = clock.instant();
-    Finding ports = portsInUse();
-    if (ports != null) {
-      return fail(ports);
+    Finding obstacle = prepare();
+    if (obstacle == null) {
+      obstacle = beforeSteps.run(environment);
     }
-    err.println("Pulling the images that are missing…");
-    err.flush();
-    ProcessRunner.Result pulled = run(LONG, "pull", "--quiet", "--policy", "missing");
-    if (pulled.exitCode() != 0) {
-      return fail(
-          Finding.unreachable(
-              "REGISTRY_UNREACHABLE",
-              "the stack's images cannot be pulled ("
-                  + firstLine(pulled.err() + "\n" + pulled.out())
-                  + "). Check the network and the registry, then run off-deploy up again"));
+    if (obstacle != null) {
+      return fail(obstacle);
     }
     for (String step : List.of("ofc-blobs-init", "ofe-init", "ofc-migrate", "ova-migrate")) {
       err.println("Running " + step + "…");
       err.flush();
-      ProcessRunner.Result result = run(LONG, "run", "--rm", "-T", step);
+      ProcessRunner.Result result = step(step);
       if (result.exitCode() != 0) {
         return stepFailed(step, result);
       }
@@ -305,18 +362,20 @@ public final class Stack {
     err.println("Starting the stack…");
     err.flush();
     // Compose waits here for the services others depend on, without an end while one restarts
+    boolean limited = !change.isEmpty() || failures != null;
     ProcessRunner.Result started =
         run(
-            change.isEmpty() ? LONG : atLeastAMinute(timeout),
+            limited ? atLeastAMinute(timeout) : LONG,
             "up",
             "--detach",
             "--remove-orphans");
-    if (started.exitCode() != 0 && !(started.exitCode() == -1 && !change.isEmpty())) {
+    if (started.exitCode() != 0 && !(started.exitCode() == -1 && limited)) {
       err.println(lastLines(started.err() + "\n" + started.out(), LOG_LINES));
       return fail(
           notReady(
               "STACK_NOT_STARTED",
               "docker compose up failed (the lines above). "
+                  + notHealthy()
                   + (change.isEmpty() ? "" : change + ". ")
                   + "Fix the cause and run off-deploy up again"));
     }
@@ -336,7 +395,8 @@ public final class Stack {
                     + " not ready after "
                     + describe(timeout)
                     + (change.isEmpty() ? "" : lastCodes(waiting) + ". " + change)
-                    + ". See off-deploy status and off-deploy logs <service>"));
+                    + ". See off-deploy status and off-deploy logs "
+                    + waiting.get(0)));
       }
       try {
         tools.sleeper().sleep(POLL_MILLIS);
@@ -366,6 +426,38 @@ public final class Stack {
     }
     out.flush();
     return 0;
+  }
+
+  /**
+   * Checks the ports and pulls the images that are missing; the running stack does not change.
+   *
+   * @return the error, or null
+   */
+  public @Nullable Finding prepare() {
+    Finding ports = portsInUse();
+    if (ports != null) {
+      return ports;
+    }
+    err.println("Pulling the images that are missing…");
+    err.flush();
+    ProcessRunner.Result pulled = run(LONG, "pull", "--quiet", "--policy", "missing");
+    if (pulled.exitCode() == 0) {
+      return null;
+    }
+    String output = pulled.err() + "\n" + pulled.out();
+    String full = output.lines().filter(l -> l.contains("no space left")).findFirst().orElse(null);
+    if (full != null) {
+      return Finding.unreachable(
+          "DISK_FULL",
+          "the stack's images cannot be pulled, because Docker's disk is full ("
+              + full.strip()
+              + "). Free some space, then run off-deploy up again");
+    }
+    return Finding.unreachable(
+        "REGISTRY_UNREACHABLE",
+        "the stack's images cannot be pulled ("
+            + firstLine(output)
+            + "). Check the network and the registry, then run off-deploy up again");
   }
 
   /**
@@ -431,6 +523,25 @@ public final class Stack {
     }
   }
 
+  /** Names the services that did not start, with the command that shows why. */
+  private String notHealthy() {
+    List<String> broken = new ArrayList<>();
+    states()
+        .forEach((service, state) -> {
+          if (LOG_SERVICES.contains(service)
+              && (state.failed() || state.health().equals("unhealthy"))) {
+            broken.add(service);
+          }
+        });
+    return broken.isEmpty()
+        ? ""
+        : String.join(", ", broken)
+            + (broken.size() == 1 ? " is" : " are")
+            + " not healthy. See off-deploy logs "
+            + broken.get(0)
+            + ". ";
+  }
+
   private static String describe(Duration timeout) {
     long seconds = timeout.toSeconds();
     return seconds % 60 == 0 ? seconds / 60 + " min" : seconds + " s";
@@ -448,8 +559,8 @@ public final class Stack {
               "PostgreSQL did not become ready, so "
                   + step
                   + " did not run and nothing was started (its last log lines are above; a volume"
-                  + " made by another PostgreSQL major version is never converted). Fix the cause"
-                  + " and run off-deploy up again"));
+                  + " made by another PostgreSQL major version is never converted). See off-deploy"
+                  + " logs postgres, fix the cause and run off-deploy up again"));
     }
     err.println(lastLines(result.out() + "\n" + result.err(), LOG_LINES));
     return fail(
@@ -458,8 +569,9 @@ public final class Stack {
             step
                 + " failed with exit code "
                 + result.exitCode()
-                + " (its last lines are above), so no service was started or changed. Fix the"
-                + " cause and run off-deploy up again"));
+                + " (its last lines are above), so no service was started or changed. "
+                + (failures == null ? "" : "See docker logs " + stepContainer(step) + ". ")
+                + "Fix the cause and run off-deploy up again"));
   }
 
   /** A port the stack needs that something else holds (EC-1). */
@@ -751,6 +863,38 @@ public final class Stack {
         .asString("");
   }
 
+  /**
+   * Starts only the database, with the image of the release the stack last ran with, and waits
+   * until it is ready.
+   *
+   * @param image that release's PostgreSQL image; empty for the one in use
+   * @return the error, or null
+   */
+  public @Nullable Finding startDatabase(String image) {
+    StackEnvironment used = environment;
+    if (!image.isEmpty()) {
+      environment =
+          environment.with(
+              List.of(StackEnvironment.DATABASE), Map.of(StackEnvironment.DATABASE_IMAGE, image));
+    }
+    ProcessRunner.Result started =
+        run(LONG, "up", "--detach", "--no-deps", "--wait", "--wait-timeout", "300", "postgres");
+    environment = used;
+    return started.exitCode() == 0
+        ? null
+        : notReady(
+            "BACKUP_FAILED",
+            "the database of the stopped stack does not start ("
+                + firstLine(started.err())
+                + "), so nothing was backed up or changed. See off-deploy logs postgres and fix the"
+                + " cause");
+  }
+
+  /** Stops and removes the database {@link #startDatabase} started. */
+  public void stopDatabase() {
+    run(SHORT, "rm", "--stop", "--force", "postgres");
+  }
+
   /** Joins this command's container to the stack's private network. */
   public @Nullable Finding joinNetwork() {
     String self = tools.hostname();
@@ -961,7 +1105,7 @@ public final class Stack {
    * A line of {@code status} besides the services with {@code /health}.
    *
    * @param name its name, also the key in the JSON document
-   * @param status {@code up} or {@code degraded}; never changes the exit code
+   * @param status e.g. {@code up} or {@code degraded}; never changes the exit code
    * @param detail the details for people
    * @param json the details for programs
    */
@@ -975,11 +1119,11 @@ public final class Stack {
    * Prints every component of every service's {@code /health}.
    *
    * @param json whether to print one JSON document
-   * @param extra the backup's line, or null without backups
+   * @param extras the lines besides the services: the backup, a changed release
    * @return 0 when all are up or degraded, 1 when a critical component is down, 4 when a service
    *     cannot be reached
    */
-  public int status(boolean json, @Nullable Extra extra) {
+  public int status(boolean json, List<Extra> extras) {
     Finding joined = joinNetwork();
     List<ServiceHealth> results = new ArrayList<>();
     for (Map.Entry<String, String> service : SERVICES.entrySet()) {
@@ -1017,9 +1161,7 @@ public final class Stack {
         services.add(entry);
       }
       document.put("services", services);
-      if (extra != null) {
-        document.put(extra.name(), extra.json());
-      }
+      extras.forEach(extra -> document.put(extra.name(), extra.json()));
       out.println(JSON.writeValueAsString(document));
     } else {
       out.println(
@@ -1046,7 +1188,7 @@ public final class Stack {
                   detail));
         }
       }
-      if (extra != null) {
+      for (Extra extra : extras) {
         out.println(
             String.format(
                 "%-13s %-16s %-11s %-8s %s",

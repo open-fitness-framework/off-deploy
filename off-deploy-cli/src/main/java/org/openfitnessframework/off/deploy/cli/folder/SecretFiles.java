@@ -180,12 +180,14 @@ final class SecretFiles {
 
   /**
    * Checks {@code secrets/} and every registered secret: type, mode, owner, not empty. A secret the
-   * operator provides is missing only when the settings require it.
+   * operator provides is missing only when the settings require it, a generated one unless the
+   * command creates it ({@code created}).
    */
   static void check(
       Path folder,
       FolderTools tools,
       java.util.Map<String, String> values,
+      boolean created,
       List<Finding> findings) {
     Path secrets = folder.resolve(FOLDER);
     if (!exists(secrets)) {
@@ -208,6 +210,9 @@ final class SecretFiles {
         if (refused != null) {
           findings.add(refused);
         } else if (secret.generated()) {
+          if (created) {
+            continue;
+          }
           findings.add(
               Finding.error(
                   "SECRET_MISSING",

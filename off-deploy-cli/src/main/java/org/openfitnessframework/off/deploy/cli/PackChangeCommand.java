@@ -46,7 +46,7 @@ abstract class PackChangeCommand extends StackCommand {
       }
     }
     arguments();
-    return failed() ? report() : 0;
+    return failed() ? report() : refuseChangedRelease();
   }
 
   @Nullable PackName name(String text) {

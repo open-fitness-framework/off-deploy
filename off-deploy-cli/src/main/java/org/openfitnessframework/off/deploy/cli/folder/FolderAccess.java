@@ -72,6 +72,96 @@ public final class FolderAccess {
    * @return the opened folder, or null after an error
    */
   public @Nullable Opened open(Path folder, boolean envRequired, List<Finding> findings) {
+    return open(folder, envRequired, null, findings);
+  }
+
+  /**
+   * Opens the folder for {@code upgrade} or {@code rollback}: the command runs from the release the
+   * folder is to have, while {@code .env} may still name another one.
+   *
+   * @param folder the folder, absolute
+   * @param release the release the command must run from
+   * @param findings receives the errors
+   * @return the folder with that release as {@code OFF_DEPLOY_IMAGE}, or null after an error
+   */
+  public @Nullable Opened openFor(Path folder, ImageReference release, List<Finding> findings) {
+    return open(folder, true, release, findings);
+  }
+
+  /**
+   * The settings {@code .env} has, without any check.
+   *
+   * @param folder the folder
+   * @return the values; empty if it cannot be read
+   */
+  public Map<String, String> settings(Path folder) {
+    Path file = folder.resolve(DeploymentFolder.ENV);
+    EnvFile env =
+        Files.isRegularFile(file)
+            ? DeploymentFolder.readEnv(file, new java.util.ArrayList<>())
+            : null;
+    return env == null ? Map.of() : SettingsCheck.read(env, tools.registry()).values();
+  }
+
+  /**
+   * The release {@code .env} names.
+   *
+   * @param folder the folder
+   * @return the release, or null if it names none
+   */
+  public @Nullable ImageReference releaseLine(Path folder) {
+    String image = settings(folder).getOrDefault(CoreRegistration.IMAGE, "");
+    return Names.releaseImage(image) == null ? ImageReference.parse(image) : null;
+  }
+
+  /**
+   * Changes the release {@code .env} names; every other byte stays (PROJ-11, AC-8).
+   *
+   * @param folder the folder
+   * @param release the release, with tag and digest
+   * @param findings receives an error
+   * @return whether {@code .env} names the release now
+   */
+  public boolean writeRelease(Path folder, ImageReference release, List<Finding> findings) {
+    Path file = folder.resolve(DeploymentFolder.ENV);
+    EnvFile env = DeploymentFolder.readEnv(file, findings);
+    if (env == null) {
+      return false;
+    }
+    byte[] content =
+        env.with(CoreRegistration.IMAGE, release.toString())
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    return writeOperatorFile(file, content, findings);
+  }
+
+  /**
+   * Creates the generated secrets the folder does not have, as {@code setup} does; overwrites none
+   * (PROJ-11, AC-22).
+   *
+   * @param folder the folder
+   * @param values every setting's value
+   * @param random the source of randomness
+   * @param now the time
+   * @param findings receives an error
+   * @return the files created
+   */
+  public List<String> createMissingSecrets(
+      Path folder,
+      Map<String, String> values,
+      java.security.SecureRandom random,
+      java.time.Instant now,
+      List<Finding> findings) {
+    Report report = new Report("upgrade", false);
+    try {
+      SecretFiles.write(folder, tools, new Secret.Context(random, values, now), report);
+    } catch (WriteFailure e) {
+      findings.add(e.finding());
+    }
+    return report.created();
+  }
+
+  private @Nullable Opened open(
+      Path folder, boolean envRequired, @Nullable ImageReference changed, List<Finding> findings) {
     if (!Files.isDirectory(folder)) {
       findings.add(
           Finding.error(
@@ -108,6 +198,10 @@ public final class FolderAccess {
                   + " what it reports"));
       return null;
     }
+    if (changed != null) {
+      release = changed;
+      values.put(CoreRegistration.IMAGE, changed.toString());
+    }
     int before = findings.size();
     DeploymentFolder.release(release, DeploymentFolder.self(tools), findings);
     return findings.size() > before ? null : new Opened(folder, values, true);
@@ -121,7 +215,10 @@ public final class FolderAccess {
    * @return the organisation, or null after an error
    */
   public static @Nullable String stackOrg(Opened opened, List<Finding> findings) {
-    String org = opened.values().getOrDefault(TokenRegistration.STACK_ORG, "");
+    String org = opened.values().get(TokenRegistration.STACK_ORG);
+    if (org == null) {
+      org = opened.hasEnv() ? TokenRegistration.defaultOrg(opened.values()) : "";
+    }
     if (org.isEmpty()) {
       findings.add(
           Finding.error(
@@ -154,10 +251,7 @@ public final class FolderAccess {
    */
   public @Nullable TokenSettings tokenSettings(Opened opened, List<Finding> findings) {
     String org = stackOrg(opened, findings);
-    Map<String, String> all = new LinkedHashMap<>();
-    for (Setting setting : tools.registry().settings()) {
-      all.put(setting.name(), opened.values().getOrDefault(setting.name(), ""));
-    }
+    Map<String, String> all = tools.registry().effective(opened.values());
     int before = findings.size();
     HostNames hosts = HostNames.derive(all, new java.util.ArrayList<>(findings.size()));
     if (hosts == null) {

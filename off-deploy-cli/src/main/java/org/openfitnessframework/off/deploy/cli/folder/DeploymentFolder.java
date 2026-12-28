@@ -244,7 +244,8 @@ public final class DeploymentFolder {
       given.put(HostNames.DOMAIN, options.domain());
     }
     FolderState state =
-        new FolderState(folder, effective(given), tools, random, clock.instant(), true);
+        new FolderState(
+            folder, tools.registry().effective(given), tools, random, clock.instant(), true);
     if (!report.failed()) {
       SecretFiles.refusals(folder, tools.registry(), state.values(), findings);
       for (FolderCheck check : tools.registry().folderChecks()) {
@@ -445,31 +446,6 @@ public final class DeploymentFolder {
     report.added(folder + " to " + GITIGNORE);
   }
 
-  /** Every registered setting's value as setup leaves it: the given one, else the default. */
-  private Map<String, String> effective(Map<String, String> given) {
-    Map<String, String> values = new LinkedHashMap<>();
-    for (Setting setting : tools.registry().settings()) {
-      String value = given.get(setting.name());
-      values.put(setting.name(), value != null ? value : valueFor(setting, given));
-    }
-    return values;
-  }
-
-  private String valueFor(Setting setting, Map<String, String> initial) {
-    String value = initial.get(setting.name());
-    if (value != null) {
-      return value;
-    }
-    Map<String, String> known = new LinkedHashMap<>();
-    for (Setting other : tools.registry().settings()) {
-      if (other.derivedDefault() == null) {
-        known.put(other.name(), other.defaultValue());
-      }
-    }
-    known.putAll(initial);
-    return setting.defaultFor(known);
-  }
-
   private void writeNewEnv(
       Path file, Map<String, String> initial, FileOwners.@Nullable Owner operator)
       throws WriteFailure {
@@ -486,6 +462,7 @@ public final class DeploymentFolder {
   }
 
   private void addGrouped(List<String> lines, List<Setting> settings, Map<String, String> initial) {
+    Map<String, String> values = tools.registry().effective(initial);
     SettingsGroup group = null;
     for (Setting setting : settings) {
       if (!setting.group().equals(group)) {
@@ -495,7 +472,7 @@ public final class DeploymentFolder {
       } else {
         lines.add("");
       }
-      lines.addAll(EnvFile.block(setting, valueFor(setting, initial)));
+      lines.addAll(EnvFile.block(setting, values.getOrDefault(setting.name(), "")));
     }
   }
 
@@ -528,6 +505,23 @@ public final class DeploymentFolder {
    * @return what was found
    */
   public Report check(Path folder, boolean strict) {
+    return check(folder, strict, null);
+  }
+
+  /**
+   * Checks a deployment folder for {@code upgrade} or {@code rollback}, before {@code .env} names
+   * the release that checks it. Generated secrets that are missing are no error, because the
+   * command creates them.
+   *
+   * @param folder the deployment folder, absolute
+   * @param release the release that is to run the folder, instead of the one in {@code .env}
+   * @return what was found
+   */
+  public Report checkFor(Path folder, ImageReference release) {
+    return check(folder, false, release);
+  }
+
+  private Report check(Path folder, boolean strict, @Nullable ImageReference changed) {
     Report report = new Report("check", strict);
     List<Finding> findings = report.findings();
     if (!Files.isDirectory(folder)) {
@@ -550,8 +544,11 @@ public final class DeploymentFolder {
       return report;
     }
     SettingsCheck.Result read = SettingsCheck.read(env, tools.registry());
-    findings.addAll(SettingsCheck.validate(read, tools.registry()));
     Map<String, String> values = read.values();
+    if (changed != null) {
+      values.put(CoreRegistration.IMAGE, changed.toString());
+    }
+    findings.addAll(SettingsCheck.validate(read, tools.registry()));
 
     DockerHost.Engine engine = HostChecks.engine(tools, folder, findings);
     if (engine == null) {
@@ -569,11 +566,8 @@ public final class DeploymentFolder {
     if (release != null && Names.releaseImage(image) == null) {
       release(release, self, findings);
     }
-    Map<String, String> all = new LinkedHashMap<>();
-    for (Setting setting : tools.registry().settings()) {
-      all.put(setting.name(), values.getOrDefault(setting.name(), ""));
-    }
-    SecretFiles.check(folder, tools, all, findings);
+    Map<String, String> all = tools.registry().effective(values);
+    SecretFiles.check(folder, tools, all, changed != null, findings);
     checkAccounts(folder, findings);
     FolderState state = new FolderState(folder, all, tools, random, clock.instant(), false);
     for (FolderCheck check : tools.registry().folderChecks()) {

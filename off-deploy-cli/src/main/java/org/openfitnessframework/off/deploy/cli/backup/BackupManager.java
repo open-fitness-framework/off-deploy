@@ -17,9 +17,11 @@ import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
 import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
 import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
+import org.openfitnessframework.off.deploy.cli.folder.ReleaseRecord;
 import org.openfitnessframework.off.deploy.cli.folder.RestoreMarker;
 import org.openfitnessframework.off.deploy.cli.folder.SettingsGroup;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
+import org.openfitnessframework.off.deploy.cli.folder.StackRelease;
 import org.openfitnessframework.off.deploy.cli.pack.PackManager;
 import org.openfitnessframework.off.deploy.cli.stack.Stack;
 import org.openfitnessframework.off.deploy.cli.stack.StackEnvironment;
@@ -145,8 +147,13 @@ public final class BackupManager {
   }
 
   private Answer step(Duration timeout, String... arguments) {
-    List<String> command =
-        new ArrayList<>(List.of("run", "--rm", "-T", "--no-deps", "backup", BackupService.COMMAND));
+    return step(timeout, Map.of(), arguments);
+  }
+
+  private Answer step(Duration timeout, Map<String, String> variables, String... arguments) {
+    List<String> command = new ArrayList<>(List.of("run", "--rm", "-T", "--no-deps"));
+    variables.forEach((name, value) -> command.addAll(List.of("--env", name + "=" + value)));
+    command.addAll(List.of("backup", BackupService.COMMAND));
     command.addAll(List.of(arguments));
     ProcessRunner.Result result = stack.compose(timeout, command.toArray(String[]::new));
     for (String line : result.out().split("\n", -1)) {
@@ -211,10 +218,45 @@ public final class BackupManager {
     } catch (Stopped e) {
       return fail(e.finding);
     }
+    StackRelease current;
+    try {
+      current = ReleaseRecord.read(folder).current();
+    } catch (IOException e) {
+      return fail(ReleaseRecord.unreadable());
+    }
+    Made made =
+        make(
+            current == null ? "" : current.version(),
+            "Fix the cause and run off-deploy backup again");
+    return made.finding() == null ? 0 : fail(made.finding());
+  }
+
+  /**
+   * What a backup or a search for one gave: either a backup or an error.
+   *
+   * @param backup the backup, or null
+   * @param finding the error, or null
+   */
+  public record Made(@Nullable Backup backup, @Nullable Finding finding) {}
+
+  /**
+   * Makes a backup and prints it. The databases run.
+   *
+   * @param release the release whose data it is, which is the previous one during an upgrade
+   *     (PROJ-11, EC-2); empty for this one
+   * @param advice what to do after a failure
+   * @return the backup or the error
+   */
+  public Made make(String release, String advice) {
     say("Backing up to " + target + "…");
-    Answer answer = step(LONG, BackupService.ONCE);
+    Map<String, String> variables =
+        release.isEmpty() || release.equals(context.release())
+            ? Map.of()
+            : Map.of(BackupSettings.RELEASE, release);
+    Answer answer = step(LONG, variables, BackupService.ONCE);
     if (answer.is("busy")) {
-      return fail(
+      return new Made(
+          null,
           failure(
               "BACKUP_RUNNING",
               "another backup of this stack is running, so none was started. off-deploy status"
@@ -222,7 +264,8 @@ public final class BackupManager {
     }
     JsonNode json = answer.json();
     if (json == null || !answer.is("ok")) {
-      return fail(
+      return new Made(
+          null,
           failure(
               "BACKUP_FAILED",
               "the backup to "
@@ -231,8 +274,8 @@ public final class BackupManager {
                   + answer.step()
                   + "\": "
                   + answer.cause()
-                  + ". Earlier backups are unchanged. Fix the cause and run off-deploy backup"
-                  + " again"));
+                  + ". Earlier backups are unchanged. "
+                  + advice));
     }
     Backup backup = Backup.of(json.path("backup"));
     String warning = json.path("warning").asString("");
@@ -257,7 +300,7 @@ public final class BackupManager {
                 + (backup.secrets() ? "included" : "not included")
                 + ".");
     context.out().flush();
-    return 0;
+    return new Made(backup, null);
   }
 
   // list
@@ -457,6 +500,10 @@ public final class BackupManager {
    */
   public int restore(String id, boolean yes) {
     try {
+      Finding rollback = RestoreMarker.rollback(folder);
+      if (rollback != null) {
+        throw new Stopped(rollback);
+      }
       boolean again = RestoreMarker.exists(folder);
       List<String> running = activeServices();
       if (!running.isEmpty() && !again) {
@@ -484,11 +531,74 @@ public final class BackupManager {
     }
   }
 
+  /**
+   * Finds a backup of this stack.
+   *
+   * @param id its id
+   * @return the backup or the error
+   */
+  public Made lookup(String id) {
+    try {
+      requireTarget();
+      return new Made(find(id), null);
+    } catch (Stopped e) {
+      return new Made(null, e.finding);
+    }
+  }
+
+  /** Work that may stop with an error. */
+  @FunctionalInterface
+  private interface Part {
+    void run() throws Stopped;
+  }
+
+  private static @Nullable Finding error(Part part) {
+    try {
+      part.run();
+      return null;
+    } catch (Stopped e) {
+      return e.finding;
+    }
+  }
+
+  /**
+   * The part of a restore that changes nothing, for a rollback while the stack still runs: reads
+   * the backup's files, compares them with the folder and measures the disk.
+   *
+   * @param backup the backup
+   * @return the error, or null
+   */
+  public @Nullable Finding prepareRestore(Backup backup) {
+    stack.use(environment.with(List.of(StackEnvironment.RESTORE), Map.of()));
+    return error(() -> {
+      refuseOther(backup, given());
+      prepare(backup);
+    });
+  }
+
+  /**
+   * Stops the stack.
+   *
+   * @return the error, or null
+   */
+  public @Nullable Finding stopStack() {
+    return error(this::stopAll);
+  }
+
+  /**
+   * The part of a restore that replaces the data, after {@link #prepareRestore} and {@link
+   * #stopStack}.
+   *
+   * @param backup the backup
+   * @return the error, or null
+   */
+  public @Nullable Finding replaceData(Backup backup) {
+    return error(() -> replace(backup));
+  }
+
   /** The settings {@code .env} has, without defaults for the others. */
   private Map<String, String> given() {
-    FolderAccess.Opened opened =
-        new FolderAccess(context.tools()).open(folder, true, new ArrayList<>());
-    return opened == null ? environment.values() : opened.values();
+    return new FolderAccess(context.tools()).settings(folder);
   }
 
   private Backup find(String id) throws Stopped {
@@ -549,7 +659,13 @@ public final class BackupManager {
     }
   }
 
-  private static String age(Duration age) {
+  /**
+   * An age for people.
+   *
+   * @param age the age
+   * @return e.g. {@code 5 h}
+   */
+  public static String age(Duration age) {
     long hours = Math.max(0, age.toHours());
     return hours < 1
         ? Math.max(0, age.toMinutes()) + " min"
@@ -599,43 +715,64 @@ public final class BackupManager {
   private void restore(Backup backup) throws Stopped {
     stack.use(environment.with(List.of(StackEnvironment.RESTORE), Map.of()));
     try {
-      say("Reading the backup " + backup.id() + "…");
-      JsonNode disk = require(step(LONG, BackupService.FETCH, backup.run()));
-      FolderRestore files;
-      try {
-        files = new FolderRestore(folder, context.tools());
-      } catch (IOException e) {
-        throw new Stopped(unreadable());
+      prepare(backup);
+      FolderRestore files = replace(backup);
+      PrintWriter out = context.out();
+      if (files.hasSigningKey()) {
+        out.println("Next: run off-deploy setup, then off-deploy up.");
+      } else {
+        out.println(
+            "The backup holds no secrets, and secrets/"
+                + OfeRegistration.SIGNING_KEY
+                + " is missing. Put the OFE's old signing key back before off-deploy setup and"
+                + " off-deploy up: without it the restored reports cannot be verified, so no new"
+                + " key is generated.");
       }
-      Map<String, String> completed = files.settings();
-      if (completed != null) {
-        refuseOther(backup, completed);
-      }
-      Finding key = files.issuerKey();
-      if (key != null) {
-        throw new Stopped(key);
-      }
-      requireDisk(backup, disk);
-      say("Pulling the database's image if it is missing…");
-      ProcessRunner.Result pulled =
-          stack.compose(SHORT, "pull", "--quiet", "--policy", "missing", "postgres");
-      if (pulled.exitCode() != 0) {
-        throw new Stopped(
-            Finding.unreachable(
-                "REGISTRY_UNREACHABLE",
-                "the PostgreSQL image cannot be pulled, so nothing was changed. Check the network"
-                    + " and the registry, then run the restore again"));
-      }
-      replace(backup, files);
+      out.flush();
     } finally {
-      try {
-        RestoreSteps.delete(folder.resolve("secrets").resolve(FolderRestore.FETCHED));
-      } catch (IOException e) {
-        say(
-            "WARNING RESTORE_LEFTOVER: secrets/"
-                + FolderRestore.FETCHED
-                + " cannot be removed. Delete it.");
-      }
+      forgetFetched();
+    }
+  }
+
+  /** Removes the backup's files from {@code secrets/}. */
+  public void forgetFetched() {
+    try {
+      RestoreSteps.delete(folder.resolve("secrets").resolve(FolderRestore.FETCHED));
+    } catch (IOException e) {
+      say(
+          "WARNING RESTORE_LEFTOVER: secrets/"
+              + FolderRestore.FETCHED
+              + " cannot be removed. Delete it.");
+    }
+  }
+
+  private void prepare(Backup backup) throws Stopped {
+    say("Reading the backup " + backup.id() + "…");
+    JsonNode disk = require(step(LONG, BackupService.FETCH, backup.run()));
+    FolderRestore files;
+    try {
+      files = new FolderRestore(folder, context.tools());
+    } catch (IOException e) {
+      throw new Stopped(unreadable());
+    }
+    Map<String, String> completed = files.settings();
+    if (completed != null) {
+      refuseOther(backup, completed);
+    }
+    Finding key = files.issuerKey();
+    if (key != null) {
+      throw new Stopped(key);
+    }
+    requireDisk(backup, disk);
+    say("Pulling the database's image if it is missing…");
+    ProcessRunner.Result pulled =
+        stack.compose(SHORT, "pull", "--quiet", "--policy", "missing", "postgres");
+    if (pulled.exitCode() != 0) {
+      throw new Stopped(
+          Finding.unreachable(
+              "REGISTRY_UNREACHABLE",
+              "the PostgreSQL image cannot be pulled, so nothing was changed. Check the network"
+                  + " and the registry, then run the restore again"));
     }
   }
 
@@ -678,7 +815,14 @@ public final class BackupManager {
     }
   }
 
-  private void replace(Backup backup, FolderRestore files) throws Stopped {
+  /** Replaces the data of the stopped stack by a backup {@link #prepare} has read. */
+  private FolderRestore replace(Backup backup) throws Stopped {
+    FolderRestore files;
+    try {
+      files = new FolderRestore(folder, context.tools());
+    } catch (IOException e) {
+      throw new Stopped(unreadable());
+    }
     FolderAccess access = new FolderAccess(context.tools());
     List<Finding> findings = new ArrayList<>();
     List<String> done;
@@ -734,16 +878,7 @@ public final class BackupManager {
     done.forEach(out::println);
     out.println("Restored the backup " + backup.id() + " of " + backup.time() + ".");
     out.println(LEGAL);
-    if (files.hasSigningKey()) {
-      out.println("Next: run off-deploy setup, then off-deploy up.");
-    } else {
-      out.println(
-          "The backup holds no secrets, and secrets/"
-              + OfeRegistration.SIGNING_KEY
-              + " is missing. Put the OFE's old signing key back before off-deploy setup and"
-              + " off-deploy up: without it the restored reports cannot be verified, so no new key"
-              + " is generated.");
-    }
     out.flush();
+    return files;
   }
 }
