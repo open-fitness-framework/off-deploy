@@ -16,7 +16,7 @@ Next free ID: PROJ-20
 | PROJ-8 | Local mode for the OFE: trusting Caddy's internal CA | Product | Done | [PROJ-8-local-mode-for-the-ofe](PROJ-8-local-mode-for-the-ofe/) |
 | PROJ-9 | Check packs: install, remove, list | Product | Done | [PROJ-9-check-packs](PROJ-9-check-packs/) |
 | PROJ-10 | Backup and restore with restic | Product | Done | [PROJ-10-backup-and-restore](PROJ-10-backup-and-restore/) |
-| PROJ-11 | Upgrade and rollback of a stack, compatibility of deployment folders | Product | Planned | [PROJ-11-upgrade-and-rollback](PROJ-11-upgrade-and-rollback/) |
+| PROJ-11 | Upgrade and rollback of a stack, compatibility of deployment folders | Product | Done | [PROJ-11-upgrade-and-rollback](PROJ-11-upgrade-and-rollback/) |
 | PROJ-12 | Stack end-to-end test in CI (the quick start in local mode) | Product | Done | [PROJ-12-quick-start-end-to-end](PROJ-12-quick-start-end-to-end/) |
 | PROJ-13 | Quick start and operator guide | Product | Planned | [PROJ-13-quick-start-and-operator-guide](PROJ-13-quick-start-and-operator-guide/) |
 | PROJ-14 | Native secrets-store source (Infisical) for operator-provided secrets | Product | Roadmap | |
@@ -24,7 +24,7 @@ Next free ID: PROJ-20
 | PROJ-16 | Check packs from private GitHub repositories | Product | Roadmap | |
 | PROJ-17 | Local data folder: jobs on files of the operator's own machine in local mode | Product | Roadmap | |
 | PROJ-18 | Backups to an SFTP server | Product | Roadmap | |
-| PROJ-19 | Publishing releases: release workflow, version set in the release notes, Dependabot for service images and libraries | Platform | Planned | [PROJ-19-publishing-releases](PROJ-19-publishing-releases/) |
+| PROJ-19 | Publishing releases: release workflow, version set in the release notes, Dependabot for service images and libraries | Platform | Done | [PROJ-19-publishing-releases](PROJ-19-publishing-releases/) |
 
 **Build order:**
 ```
