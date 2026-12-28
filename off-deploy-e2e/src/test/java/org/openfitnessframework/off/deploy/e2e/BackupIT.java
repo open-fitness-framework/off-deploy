@@ -102,13 +102,12 @@ class BackupIT {
   /**
    * What one round of work leaves in the stack.
    *
-   * @param job the URL of a job with a report
    * @param report the report as the OFE gives it
    * @param artifact evidence in the OFC
    * @param policy the policy's bytes in the OVA
    */
-  record Data(String job, String report, String artifact, String policy) {
-    static final Data NONE = new Data("", "", "", "");
+  record Data(String report, String artifact, String policy) {
+    static final Data NONE = new Data("", "", "");
   }
 
   // helpers
@@ -371,7 +370,7 @@ class BackupIT {
     Http published =
         curl("POST", OVA + "/v1/policies", policy, "Content-Type: application/json", policyAdmin);
     assertThat(published.status()).as(published.body()).isEqualTo(201);
-    return new Data(job, report.body(), artifact, policy);
+    return new Data(report.body(), artifact, policy);
   }
 
   private static void publishEvidence(String text, String publisher) throws Exception {
@@ -405,11 +404,36 @@ class BackupIT {
         .body();
   }
 
+  /**
+   * The reports in the OFE's data volume, one line of {@code sha256sum} each. The job API cannot
+   * show them after a restore: the OFE keeps jobs in memory, so every restart forgets them, while
+   * their reports stay as {@code reports/<sha256>.jws}.
+   */
+  private static List<String> storedReports() throws Exception {
+    return dockerOk(
+            "run",
+            "--rm",
+            "--user",
+            "0:0",
+            "--entrypoint",
+            "bash",
+            "--mount",
+            "type=volume,source=" + STACK + "_ofe-data,target=/ofe-data,readonly",
+            image,
+            "-euc",
+            "cd /ofe-data/reports && sha256sum -- *.jws")
+        .lines()
+        .toList();
+  }
+
+  /** The line of {@link #storedReports} for a report stored with exactly these bytes. */
+  private static String stored(String report) throws Exception {
+    return sha256(report) + "  " + sha256(report) + ".jws";
+  }
+
   /** The data of the backup is there with the same bytes, and the report verifies. */
   private static void assertHolds(Data data) throws Exception {
-    Http report = curl("GET", data.job() + "/report", null, token("submitter", "ofe"));
-    assertThat(report.status()).as(report.body()).isEqualTo(200);
-    assertThat(report.body()).isEqualTo(data.report());
+    assertThat(storedReports()).contains(stored(data.report()));
     String keys = curl("GET", OFE + "/.well-known/jwks.json", null).body();
     assertThat(JSON.readTree(keys)).isEqualTo(JSON.readTree(issuerKeys));
     JWSObject jws = JWSObject.parse(data.report());
@@ -425,8 +449,7 @@ class BackupIT {
   }
 
   private static void assertGone(Data data) throws Exception {
-    assertThat(curl("GET", data.job() + "/report", null, token("submitter", "ofe")).status())
-        .isEqualTo(404);
+    assertThat(storedReports()).doesNotContain(stored(data.report()));
     assertThat(listedReports()).doesNotContain(sha256(data.report()));
     assertThat(artifact(data.report()).status()).isEqualTo(404);
     assertThat(artifact(data.artifact()).status()).isEqualTo(404);

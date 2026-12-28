@@ -1,14 +1,16 @@
 # QA Report: PROJ-10 Backup and Restore with restic (#40)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-28 · **Commit:** `8f8086a`
+**Tested on:** 2026-12-28 · **Commit:** `8f8086a`, updated after the first CI run (on `7839f58`)
 
 ## Result
 **Production-ready:** Yes, once the stack test `BackupIT` is green in CI
-- Acceptance criteria: 19 of 23 seen passing here; 4 (AC-16, AC-17, AC-22, AC-23) need a Docker daemon, which this container does not have. Their parts were tested here, the whole only runs in CI
+- Acceptance criteria: 20 of 23 seen passing, AC-23 in the CI test environment; AC-16, AC-17 and AC-22 need a Docker daemon, which this container does not have. Their parts were tested here, the whole only runs in CI
 - Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open
 
-**How it was tested here:** *unit* = the commands and the service with fake Docker and fake programs; *trial* = the service's own code with the real restic 0.20.0, PostgreSQL 19 and an S3 store over TLS, outside a container; *bundle* = `scripts/check-bundle` with the real `docker compose config`. *BackupIT* is the stack test in CI; it has not run yet.
+**How it was tested here:** *unit* = the commands and the service with fake Docker and fake programs; *trial* = the service's own code with the real restic 0.20.0, PostgreSQL 19 and an S3 store over TLS, outside a container; *bundle* = `scripts/check-bundle` with the real `docker compose config`. *BackupIT* is the stack test in CI.
+
+**First CI run of BackupIT:** 2 of 5 tests passed (backup to a folder; 10,000 files). The other three (same stack, new host, S3) failed on a wrong expectation of the test: after the restore it asked the OFE's job API for the report. The OFE keeps jobs in memory and forgets them at every restart, as its `docs/operations.md`, section 3, says; the reports stay in its data volume. The test now compares the report files in that volume, for the reports that must be there and for those that must be gone. The product code did not change. The checks after that point in the three tests have not run yet.
 
 ## Acceptance Criteria
 - ✅ AC-1: settings and defaults in new and existing folders (unit)
@@ -33,7 +35,7 @@
 - ✅ AC-20: `RESTORE_INCOMPLETE` for `up` and `backup` until a restore finishes (unit)
 - ✅ AC-21: newer release and another store refused (unit); the migration of an older backup is what every `up` does
 - ⏳ AC-22: backup and list with a folder and S3 over TLS, restore from a folder (trial); in the stack only in BackupIT
-- ⏳ AC-23: within the limits in the trial (below); the measurement in the CI test environment is in BackupIT
+- ✅ AC-23: backup 21.9 s, restore 33.0 s in the CI test environment with `BACKUP_MEMORY=512M`, checksums identical (BackupIT)
 
 ## Edge Cases
 - ✅ EC-1: `BACKUP_RUNNING` (unit)
@@ -50,6 +52,7 @@
 - ✅ EC-12: `DISK_FULL` with the space needed and free, before any change (unit)
 
 ## Measured Limits
+- AC-23, in the CI test environment: backup 21.9 s, restore 33.0 s, limit 10 minutes each · Method: BackupIT, 10,000 files of random bytes, 1,073,750,000 bytes in all, in the OFC's store of a running stack, target a folder on the host, enforced memory limit 512 MB; from the start of the command to its exit; one run
 - AC-23, in the trial: backup 16.0 s, restore of the files 10.2 s (fetch 2.8 s, replace 7.4 s), limit 10 minutes each; peak memory 195 MB (backup) and 180 MB (restore), limit 512 MB · Method: 10,000 files of random bytes, 1,073,750,000 bytes in all, plus small databases; the service's own code with `BACKUP_MEMORY=512M` and a folder on the local disk; wall time and the anonymous memory of all its processes sampled every 50 ms; one run; checksums identical afterwards. No memory limit was enforced, and starting containers and PostgreSQL is not included
 - AC-4: 7168 MiB (limit 7168 MiB) · Method: sum of `mem_limit` in the rendered configuration
 
@@ -62,7 +65,7 @@
 - Not checked here: the vulnerability scan of the image with restic; it runs in CI.
 
 ## Automated Tests
-- Unit: 244 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI
+- Unit: 244 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI (first run: 2 green, 3 corrected as described above)
 
 ## Screenshots
 None; the feature has no web interface.
