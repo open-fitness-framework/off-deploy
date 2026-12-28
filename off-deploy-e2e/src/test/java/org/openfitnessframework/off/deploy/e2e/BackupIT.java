@@ -40,9 +40,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Backup and restore of a whole stack (PROJ-10), run with the host wrapper like an operator does:
- * into the same stack, onto a new host, with a folder and with an S3 store over TLS as targets, and
- * with 10,000 files. Needs the same environment as {@link StackIT}; skipped without {@code IMAGE}.
+ * The quick start from an empty folder to a fitness decision (PROJ-12), then backup and restore of
+ * that stack (PROJ-10), run with the host wrapper like an operator does: into the same stack, onto
+ * a new host, where the decisions are repeated, with a folder and with an S3 store over TLS as
+ * targets, and with 10,000 files. The release comes from {@link CheckPacks#image}, so that packs
+ * are installed from the test's stand-in for GitHub. Needs the same environment as {@link StackIT};
+ * skipped without {@code IMAGE}.
  *
  * <p>The tests run in order on one stack; each builds on the state the one before left.
  */
@@ -114,6 +117,16 @@ class BackupIT {
       """;
 
   private static String image = "";
+
+  /** The release of the folder: the built image with the stand-in for GitHub. */
+  private static String release = "";
+
+  private static byte[] profile = new byte[0];
+
+  /** The reports of the quick start and the decisions on them, by road network. */
+  private static final Map<String, String> REPORTS = new LinkedHashMap<>();
+
+  private static final Map<String, JsonNode> DECISIONS = new LinkedHashMap<>();
   private static String overrideText = "";
   private static final Map<String, String> SECRETS = new LinkedHashMap<>();
   private static Data before = Data.NONE;
@@ -153,7 +166,11 @@ class BackupIT {
     CompletableFuture<String> err = read(process.getErrorStream());
     if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
       process.destroyForcibly();
-      throw new AssertionError(command + " did not finish in " + timeout);
+      // without headers, which may hold a token
+      throw new AssertionError(
+          command.stream().filter(argument -> !argument.startsWith("Authorization:")).toList()
+              + " did not finish in "
+              + timeout);
     }
     return new Result(process.exitValue(), out.get(), err.get());
   }
@@ -542,7 +559,7 @@ class BackupIT {
   // setup
 
   @BeforeAll
-  static void release() throws Exception {
+  static void pushRelease() throws Exception {
     String built = System.getenv("IMAGE");
     assumeTrue(built != null && !built.isBlank(), "IMAGE names the built image (CI test env)");
     image = built;
@@ -556,6 +573,10 @@ class BackupIT {
       pushed = docker("push", RELEASE);
     }
     assertThat(pushed.code()).as(pushed.toString()).isZero();
+    CheckPacks.Released packs = CheckPacks.packs(CheckPacks.download());
+    profile = packs.profile();
+    // only the tag, as an operator names a release; setup pins its digest
+    release = CheckPacks.image(BackupIT::dockerOk, WORK, RELEASE, packs).split("@", 2)[0];
   }
 
   @AfterAll
@@ -586,37 +607,207 @@ class BackupIT {
     }
   }
 
-  // AC-5, AC-6, AC-8, AC-11, AC-12, AC-13
+  // PROJ-12 AC-1 to AC-7, AC-12
 
   @Test
   @Order(1)
-  void aRunningStackIsBackedUpToAFolderOnTheHost() throws Exception {
-    ok("setup", "--image", RELEASE);
+  void theQuickStartGoesFromAnEmptyFolderToADecision() throws Exception {
+    QuickStart.Steps steps = new QuickStart.Steps(System.out::println);
+    steps.timed("setup", () -> ok("setup", "--image", release));
     setEnv("STACK_NAME", STACK);
     setEnv("HTTP_PORT", Integer.toString(HTTP));
     setEnv("HTTPS_PORT", Integer.toString(HTTPS));
+    steps.timed(
+        "adding the clients",
+        () -> {
+          addClient("submitter", "ofe:submit");
+          addClient("evaluator", "ova:evaluate");
+          return true;
+        });
+    addClient("publisher", "ofc:publish");
+    addClient("policy-admin", "ova:policy-admin");
+
+    // the time for downloading images is the operator's, not a step's
+    String proxy = "";
+    for (String line : ok("config").out().lines().map(String::strip).toList()) {
+      if (line.startsWith("image: ") && !line.contains("localhost:5000/")) {
+        String reference = line.substring("image: ".length());
+        dockerOk("pull", reference);
+        if (reference.contains("caddy")) {
+          proxy = reference;
+        }
+      }
+    }
+    Map<String, byte[]> networks = new LinkedHashMap<>();
+    CheckPacks.roadNetworks()
+        .forEach((network, content) -> networks.put(QuickStart.file(network), content));
+    overrideText =
+        PROBE + SampleServer.create(WORK.resolve("sample"), proxy, networks) + PROBE_SERVICE;
+    Files.writeString(folder.resolve("compose.override.yml"), overrideText);
+
+    steps.timed("up", () -> ok("up"));
+    Files.writeString(WORK.resolve("ca.pem"), ok("ca").out());
+    // PROJ-10 AC-13
+    assertThat(docker("logs", containerOf("postgres")).toString())
+        .contains("probe: done")
+        .doesNotContain("is visible");
+
+    steps.timed("pack install", () -> ok("pack", "install", CheckPacks.INSPIRE));
+    // AC-1
+    Http published = artifact(new String(profile, StandardCharsets.UTF_8));
+    assertThat(published.status()).as(published.body()).isEqualTo(200);
+    assertThat(published.body()).isEqualTo(new String(profile, StandardCharsets.UTF_8));
+
+    String submitter = steps.timed("token for the job", () -> token("submitter", "ofe"));
+    String evaluator = steps.timed("token for the decision", () -> token("evaluator", "ova"));
+    assess(steps, QuickStart.VALID, submitter, evaluator, "FIT", List.of());
+    // AC-7: the quick start ends with the first decision
+    assertThat(steps.total()).isLessThanOrEqualTo(QuickStart.TOTAL_LIMIT);
+
+    assess(
+        new QuickStart.Steps(System.out::println),
+        QuickStart.DANGLING_NODE,
+        submitter,
+        evaluator,
+        "NOT_FIT",
+        List.of(QuickStart.REFERENCES));
+  }
+
+  private static void addClient(String id, String role) throws Exception {
+    Result added = ok("client", "add", id, "--roles", role, "--json");
+    SECRETS.put(id, JSON.readTree(added.out()).path("clientSecret").asString());
+  }
+
+  /** From the order to the decision for one road network (AC-2 to AC-6). */
+  private static void assess(
+      QuickStart.Steps steps,
+      String network,
+      String submitter,
+      String evaluator,
+      String result,
+      List<String> notMet)
+      throws Exception {
+    String jobStep = "job for " + network;
+    String report = steps.timed(jobStep, () -> runJob(network, submitter));
+    steps.within(jobStep, QuickStart.JOB_LIMIT);
+    REPORTS.put(network, report);
+    String listingStep = "listing of the report on " + network;
+    steps.timed(
+        listingStep,
+        () -> {
+          awaitListed(network, report);
+          return true;
+        });
+    steps.within(listingStep, QuickStart.LISTING_LIMIT);
+
+    steps.named(
+        "report on " + network,
+        () -> {
+          assertReport(network, report);
+          return true;
+        });
+
+    String decisionStep = "decision on " + network;
+    DECISIONS.put(
+        network, steps.timed(decisionStep, () -> decide(network, evaluator, result, notMet)));
+    steps.within(decisionStep, QuickStart.DECISION_LIMIT);
+  }
+
+  /** Submits the order, waits for the end of the job and returns its report. */
+  private static String runJob(String network, String submitter) throws Exception {
+    long start = System.nanoTime();
+    Http submitted =
+        curl(
+            "POST",
+            OFE + "/v1/jobs",
+            QuickStart.order(network, profile),
+            "Content-Type: application/json",
+            submitter);
+    assertThat(submitted.status()).as(submitted.body()).isEqualTo(202);
+    JsonNode job = JSON.readTree(submitted.body());
+    while (Set.of("queued", "running").contains(job.path("status").asString())
+        && System.nanoTime() - start < QuickStart.JOB_LIMIT.toNanos()) {
+      Thread.sleep(500);
+      Http answer = curl("GET", submitted.location(), null, submitter);
+      assertThat(answer.status()).as(answer.body()).isEqualTo(200);
+      job = JSON.readTree(answer.body());
+    }
+    QuickStart.assertSucceeded(job);
+    Http report = curl("GET", submitted.location() + "/report", null, submitter);
+    assertThat(report.status()).as(report.body()).isEqualTo(200);
+    return report.body();
+  }
+
+  /** Waits until the OFC lists the report for its asset, asked without a token. */
+  private static void awaitListed(String network, String report) throws Exception {
+    long start = System.nanoTime();
+    String search =
+        OFC
+            + "/v1/reports?assetId="
+            + URLEncoder.encode(QuickStart.assetId(network), StandardCharsets.UTF_8);
+    Http listed = curl("GET", search, null);
+    while (!listed.body().contains(sha256(report))
+        && System.nanoTime() - start < QuickStart.LISTING_LIMIT.toNanos()) {
+      Thread.sleep(1000);
+      listed = curl("GET", search, null);
+    }
+    assertThat(listed.status()).as(listed.body()).isEqualTo(200);
+    assertThat(listed.body()).contains(sha256(report));
+  }
+
+  /** The report verifies, has every result, and its evidence is in the OFC (AC-3, AC-4). */
+  private static void assertReport(String network, String report) throws Exception {
+    JWSObject jws = JWSObject.parse(report);
+    JWKSet keys = JWKSet.parse(curl("GET", OFE + "/.well-known/jwks.json", null).body());
+    JWK key = Objects.requireNonNull(keys.getKeyByKeyId(jws.getHeader().getKeyID()));
+    assertThat(jws.verify(new ECDSAVerifier(key.toECKey()))).as("the signature").isTrue();
+    JsonNode offReport = offReport(report);
+    QuickStart.assertResults(offReport, profile);
+
+    List<QuickStart.Evidence> evidence = QuickStart.evidence(offReport);
+    assertThat(evidence).isNotEmpty();
+    Map<String, String> contents = new LinkedHashMap<>();
+    for (QuickStart.Evidence file : evidence) {
+      assertThat(file.url()).startsWith(OFC + "/");
+      Http stored = curl("GET", file.url(), null);
+      assertThat(stored.status()).as(file + " " + stored.body()).isEqualTo(200);
+      assertThat(sha256(stored.body())).as(file.toString()).isEqualTo(file.sha256());
+      contents.put(file.id(), stored.body());
+    }
+    if (network.equals(QuickStart.DANGLING_NODE)) {
+      List<String> ids = QuickStart.evidenceFor(offReport, profile, QuickStart.REFERENCES);
+      assertThat(ids).isNotEmpty();
+      assertThat(ids.stream().map(contents::get).toList().toString())
+          .contains(QuickStart.DANGLING_REFERENCE);
+    }
+  }
+
+  private static JsonNode offReport(String report) throws Exception {
+    return QuickStart.offReport(JSON.readTree(JWSObject.parse(report).getPayload().toBytes()));
+  }
+
+  /** Asks the OVA with open trust and returns what must be the same after a restore. */
+  private static JsonNode decide(
+      String network, String evaluator, String result, List<String> notMet) throws Exception {
+    String report = Objects.requireNonNull(REPORTS.get(network));
+    Http answer =
+        curl(
+            "POST",
+            OVA + "/v1/evaluations:build",
+            QuickStart.question(offReport(report), profile),
+            "Content-Type: application/json",
+            evaluator);
+    return QuickStart.assertDecision(
+        answer.status(), answer.body(), result, notMet, sha256(report));
+  }
+
+  // AC-5, AC-6, AC-8, AC-11, AC-12, AC-13
+
+  @Test
+  @Order(2)
+  void aRunningStackIsBackedUpToAFolderOnTheHost() throws Exception {
     setEnv("BACKUP_TARGET", TARGET.toString());
     setEnv("BACKUP_SECRETS", "on");
-    for (Map.Entry<String, String> client :
-        Map.of(
-                "publisher", "ofc:publish",
-                "submitter", "ofe:submit",
-                "policy-admin", "ova:policy-admin")
-            .entrySet()) {
-      Result added = ok("client", "add", client.getKey(), "--roles", client.getValue(), "--json");
-      SECRETS.put(client.getKey(), JSON.readTree(added.out()).path("clientSecret").asString());
-    }
-    String proxy =
-        ok("config")
-            .out()
-            .lines()
-            .map(String::strip)
-            .filter(line -> line.startsWith("image: ") && line.contains("caddy"))
-            .findFirst()
-            .orElseThrow()
-            .substring("image: ".length());
-    overrideText = PROBE + SampleServer.create(WORK.resolve("sample"), proxy) + PROBE_SERVICE;
-    Files.writeString(folder.resolve("compose.override.yml"), overrideText);
 
     // AC-3
     assertThat(refused(2, "SECRET_MISSING", "check").err())
@@ -624,10 +815,6 @@ class BackupIT {
     secret("backup-password", BACKUP_PASSWORD);
 
     up();
-    // AC-13
-    assertThat(docker("logs", containerOf("postgres")).toString())
-        .contains("probe: done")
-        .doesNotContain("is visible");
     awaitFirstBackup();
     issuerKeys = curl("GET", OFE + "/.well-known/jwks.json", null).body();
     String service = dockerOk("inspect", containerOf("backup"));
@@ -646,7 +833,7 @@ class BackupIT {
   // AC-7, AC-12, AC-14, AC-15, AC-16
 
   @Test
-  @Order(2)
+  @Order(3)
   void aRestoreIntoTheSameStackBringsBackExactlyTheBackup() throws Exception {
     // AC-7: evidence is published all the time while the backup runs
     String publisher = token("publisher", "ofc");
@@ -701,10 +888,10 @@ class BackupIT {
     System.out.println("PROJ-10 AC-7: " + kept + " of " + during.size() + " were in the backup");
   }
 
-  // AC-17, AC-18
+  // AC-17, AC-18; PROJ-12 AC-8, EC-6
 
   @Test
-  @Order(3)
+  @Order(4)
   void aRestoreOntoANewHostGivesTheSameStack() throws Exception {
     String issuer = Files.readString(folder.resolve("ofe-issuer.yaml"));
     String release = valueOf("OFF_DEPLOY_IMAGE");
@@ -729,12 +916,33 @@ class BackupIT {
     assertThat(valueOf("HTTPS_PORT")).isEqualTo(Integer.toString(HTTPS));
     assertThat(valueOf("HTTP_PORT")).isEqualTo(Integer.toString(HTTP));
     ok("setup");
+    // PROJ-12 EC-6: only packs.yaml came back; up gets the pack's files
+    assertThat(folder.resolve("packs/store")).doesNotExist();
     up();
 
     assertThat(Files.readString(folder.resolve("ofe-issuer.yaml"))).isEqualTo(issuer);
     assertThat(JSON.readTree(curl("GET", AUTH + "/.well-known/jwks.json", null).body()))
         .isEqualTo(JSON.readTree(tokenKeys));
     assertHolds(before);
+
+    // PROJ-12 AC-8: no new job, the same reports, the same decisions
+    QuickStart.Steps steps = new QuickStart.Steps(System.out::println);
+    String evaluator = token("evaluator", "ova");
+    for (Map.Entry<String, JsonNode> decision : DECISIONS.entrySet()) {
+      String network = decision.getKey();
+      boolean fit = network.equals(QuickStart.VALID);
+      JsonNode again =
+          steps.named(
+              "decision on " + network + " after the restore",
+              () ->
+                  decide(
+                      network,
+                      evaluator,
+                      fit ? "FIT" : "NOT_FIT",
+                      fit ? List.of() : List.of(QuickStart.REFERENCES)));
+      assertThat(again).as("decision on " + network).isEqualTo(decision.getValue());
+    }
+    assertThat(DECISIONS).hasSize(2);
   }
 
   private static void awaitStore(Path certificate) throws Exception {
@@ -768,7 +976,7 @@ class BackupIT {
   // AC-22 (S3 over TLS), EC-6
 
   @Test
-  @Order(4)
+  @Order(5)
   void anS3StoreIsATargetToo() throws Exception {
     awaitFirstBackup();
     Path store = Files.createDirectories(WORK.resolve("store"));
@@ -839,7 +1047,7 @@ class BackupIT {
   // AC-23
 
   @Test
-  @Order(5)
+  @Order(6)
   void tenThousandFilesAreBackedUpAndRestoredWithinTenMinutes() throws Exception {
     setEnv("BACKUP_TARGET", TARGET.toString());
     up();

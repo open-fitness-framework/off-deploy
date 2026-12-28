@@ -28,6 +28,7 @@ public final class TestPack {
   private final List<String> unlisted = new ArrayList<>();
   private final List<String> missing = new ArrayList<>();
   private Identity identity;
+  private boolean unchanged;
 
   /**
    * A release without files.
@@ -43,6 +44,22 @@ public final class TestPack {
     descriptor.put("name", name);
     descriptor.put("version", version);
     descriptor.put("minimumOfeVersion", "0.3.0");
+  }
+
+  /**
+   * A release that was made elsewhere: its files stay as they are, including its own descriptor and
+   * SHA256SUMS; only the attestation is new.
+   *
+   * @param name {@code owner/name}
+   * @param version the version
+   * @param files every file of the release by name
+   * @return the pack
+   */
+  public static TestPack released(String name, String version, Map<String, byte[]> files) {
+    TestPack pack = new TestPack(name, version);
+    pack.files.putAll(files);
+    pack.unchanged = true;
+    return pack;
   }
 
   static byte[] bytes(String text) {
@@ -178,6 +195,10 @@ public final class TestPack {
 
   Release release(TestSigstore sigstore, UnaryOperator<String> sums) {
     Map<String, byte[]> all = new LinkedHashMap<>(files);
+    if (unchanged) {
+      byte[] own = java.util.Objects.requireNonNull(all.get(Descriptor.SUMS));
+      return new Release(all, sigstore.attest(Descriptor.SUMS, own, identity));
+    }
     all.put(Descriptor.FILE, JSON.writeValueAsBytes(descriptor));
     StringBuilder lines = new StringBuilder();
     all.forEach((file, content) -> {

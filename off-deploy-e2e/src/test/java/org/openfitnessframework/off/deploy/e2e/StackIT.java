@@ -77,6 +77,11 @@ class StackIT {
   private static final Path WORK = Path.of("target", "stack-e2e").toAbsolutePath();
   private static final Path FOLDER = WORK.resolve(STACK);
 
+  /** PROJ-12: a folder of its own for the real pack; its stack is never started. */
+  private static final String REAL_PACK_STACK = "offrealpack";
+
+  private static final Path REAL_PACK_FOLDER = WORK.resolve(REAL_PACK_STACK);
+
   private static String image = "";
   private static String publisherSecret = "";
   private static String evaluatorSecret = "";
@@ -108,7 +113,11 @@ class StackIT {
     CompletableFuture<String> err = read(process.getErrorStream());
     if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
       process.destroyForcibly();
-      throw new AssertionError(command + " did not finish in " + timeout);
+      // without headers, which may hold a token
+      throw new AssertionError(
+          command.stream().filter(argument -> !argument.startsWith("Authorization:")).toList()
+              + " did not finish in "
+              + timeout);
     }
     return new Result(process.exitValue(), out.get(), err.get());
   }
@@ -129,10 +138,15 @@ class StackIT {
 
   private static Result offDeployWithInput(byte @Nullable [] input, String... arguments)
       throws Exception {
+    return offDeployIn(FOLDER, input, arguments);
+  }
+
+  private static Result offDeployIn(Path folder, byte @Nullable [] input, String... arguments)
+      throws Exception {
     List<String> command = new ArrayList<>(List.of("/bin/sh", WRAPPER.toString()));
     command.addAll(List.of(arguments));
     command.add("--dir");
-    command.add(FOLDER.toString());
+    command.add(folder.toString());
     return exec(input, Duration.ofMinutes(10), command);
   }
 
@@ -140,6 +154,12 @@ class StackIT {
     List<String> command = new ArrayList<>(List.of("docker"));
     command.addAll(List.of(arguments));
     return exec(null, Duration.ofMinutes(5), command);
+  }
+
+  private static String dockerOk(String... arguments) throws Exception {
+    Result result = docker(arguments);
+    assertThat(result.code()).as(result.toString()).isZero();
+    return result.out().strip();
   }
 
   /** One HTTPS request through the proxy with curl, trusting only the stack's internal CA. */
@@ -310,7 +330,7 @@ class StackIT {
     for (String volume : volumes.out().strip().lines().filter(l -> !l.isBlank()).toList()) {
       docker("volume", "rm", "--force", volume);
     }
-    if (Files.exists(FOLDER)) {
+    if (Files.exists(FOLDER) || Files.exists(REAL_PACK_FOLDER)) {
       docker(
           "run",
           "--rm",
@@ -322,7 +342,8 @@ class StackIT {
           "type=bind,source=" + WORK + ",target=/work",
           image,
           "-rf",
-          "/work/" + STACK);
+          "/work/" + STACK,
+          "/work/" + REAL_PACK_STACK);
     }
   }
 
@@ -1064,7 +1085,7 @@ class StackIT {
     Map<String, byte[]> files = CheckPacks.download();
     CheckPacks.Released released = CheckPacks.packs(files);
     String releaseImage = settingOf("OFF_DEPLOY_IMAGE");
-    setEnv("OFF_DEPLOY_IMAGE", packTestImage(released));
+    setEnv("OFF_DEPLOY_IMAGE", CheckPacks.image(StackIT::dockerOk, WORK, RELEASE, released));
     Result before = offDeploy("up");
     assertThat(before.code()).as(before.toString()).isZero();
     String services = runningServices();
@@ -1150,49 +1171,6 @@ class StackIT {
     setEnv("OFF_DEPLOY_IMAGE", releaseImage);
     Result back = offDeploy("up");
     assertThat(back.code()).as(back.toString()).isZero();
-  }
-
-  /**
-   * An image like the release's, whose commands get packs from the test's releases instead of
-   * GitHub, pushed to the test registry.
-   */
-  private static String packTestImage(CheckPacks.Released released) throws Exception {
-    Path content = WORK.resolve("pack-test");
-    CheckPacks.write(content, released);
-    String repository = RELEASE.substring(0, RELEASE.lastIndexOf(':'));
-    String reference = repository + ":e2e-packs";
-    Result created = docker("create", RELEASE);
-    assertThat(created.code()).as(created.toString()).isZero();
-    String container = created.out().strip();
-    try {
-      Result copied = docker("cp", content.toString(), container + ":/opt/off-deploy/pack-test");
-      assertThat(copied.code()).as(copied.toString()).isZero();
-      Result committed =
-          docker(
-              "commit",
-              "--change",
-              "ENTRYPOINT [\"java\", \"-XX:MaxRAMPercentage=75\", \"-XX:TieredStopAtLevel=1\","
-                  + " \"-cp\", \"/opt/off-deploy/off-deploy.jar:/opt/off-deploy/pack-test/tests.jar\","
-                  + " \"org.openfitnessframework.off.deploy.cli.PackTestMain\","
-                  + " \"/opt/off-deploy/pack-test/releases\"]",
-              "--change",
-              "CMD [\"token\", \"serve\"]",
-              container,
-              reference);
-      assertThat(committed.code()).as(committed.toString()).isZero();
-    } finally {
-      docker("rm", container);
-    }
-    Result pushed = docker("push", reference);
-    assertThat(pushed.code()).as(pushed.toString()).isZero();
-    Result digests =
-        docker("inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", reference);
-    for (String digest : digests.out().lines().toList()) {
-      if (digest.startsWith(repository + "@")) {
-        return reference + digest.substring(repository.length());
-      }
-    }
-    throw new AssertionError("no digest: " + digests);
   }
 
   /** The OFE reports its runner as up; it notices a restarted one with its next look. */
@@ -1291,6 +1269,35 @@ class StackIT {
         image,
         "-c",
         script);
+  }
+
+  // PROJ-12 AC-9, AC-10, AC-11: the release as built, GitHub's own attestation, no stand-in
+
+  @Test
+  @Order(8)
+  void theRealCheckPackIsInstalledFromGitHubWithoutAStack() throws Exception {
+    Result setup = offDeployIn(REAL_PACK_FOLDER, null, "setup", "--image", RELEASE);
+    assertThat(setup.code()).as(setup.toString()).isZero();
+    assertThat(Files.readString(REAL_PACK_FOLDER.resolve(".env")))
+        .contains("\nSTACK_NAME=" + REAL_PACK_STACK + "\n");
+
+    Result install =
+        offDeployIn(
+            REAL_PACK_FOLDER,
+            null,
+            "pack",
+            "install",
+            "off-checks-inspire-tn@" + CheckPacks.VERSION);
+
+    boolean releaseRun = "true".equals(System.getenv(QuickStart.RELEASE_RUN));
+    if (QuickStart.realPackInstalled(
+        install.code(), install.err(), releaseRun, System.out::println)) {
+      assertThat(Files.readString(REAL_PACK_FOLDER.resolve("packs.yaml")))
+          .contains(CheckPacks.INSPIRE_NAME, CheckPacks.VERSION, CheckPacks.SUMS_SHA256);
+    }
+    String project = "label=com.docker.compose.project=" + REAL_PACK_STACK;
+    assertThat(dockerOk("ps", "--all", "--quiet", "--filter", project)).isEmpty();
+    assertThat(dockerOk("volume", "ls", "--quiet", "--filter", project)).isEmpty();
   }
 
   // AC-26

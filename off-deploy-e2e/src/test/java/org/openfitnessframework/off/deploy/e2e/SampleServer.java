@@ -9,14 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.Base64;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * An HTTPS server with one CSV file for the stack test (PROJ-8), added to the stack only through
- * the test's own {@code compose.override.yml}. It has a private address, so the override also
- * allows the OFE to download from exactly this host and to trust its certificate, which is made
- * when the test runs.
+ * An HTTPS server with one CSV file for the stack tests (PROJ-8), and the example road networks for
+ * the quick start (PROJ-12), added to the stack only through the test's own {@code
+ * compose.override.yml}. It has a private address, so the override also allows the OFE to download
+ * from exactly this host and to trust its certificate, which is made when the test runs.
  */
 final class SampleServer {
 
@@ -38,8 +39,23 @@ final class SampleServer {
    * @return the text of {@code compose.override.yml}
    */
   static String create(Path folder, String caddyImage) throws Exception {
+    return create(folder, caddyImage, Map.of());
+  }
+
+  /**
+   * As {@link #create(Path, String)}, with more files.
+   *
+   * @param folder where the files go, at the same path on the Docker host
+   * @param caddyImage the image the stack's proxy runs
+   * @param files the files by name, served at {@code https://}{@value #HOST}{@code /<name>}
+   * @return the text of {@code compose.override.yml}
+   */
+  static String create(Path folder, String caddyImage, Map<String, byte[]> files) throws Exception {
     Path site = Files.createDirectories(folder.resolve("site"));
     Files.writeString(site.resolve("roads.csv"), CSV);
+    for (Map.Entry<String, byte[]> file : files.entrySet()) {
+      Files.write(site.resolve(file.getKey()), file.getValue());
+    }
     certificate(folder, HOST);
     Files.writeString(
         folder.resolve("Caddyfile"),
