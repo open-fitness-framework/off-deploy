@@ -72,3 +72,10 @@ At the load from the spec (two jobs, four decisions, one more pack download per 
 - **Decision:** a release run sets `OFF_DEPLOY_E2E_RELEASE_RUN=true`; everything else is a normal run | **Simpler alternative:** recognise it by the tag or the event of the CI run | **Why not enough:** PROJ-19 decides how a release is started, and the test would silently treat it as a normal run (AC-10) (2026-12-28) → record docs/decisions/PROJ-12-release-run-variable.md
 - **Decision:** the logic without Docker is in a class of its own with unit tests | **Simpler alternative:** everything inside the stack test | **Why not enough:** the cases of AC-10 to AC-12 occur only when something fails, so a green CI run would never execute them (2026-12-28)
 - **Decision:** a file that cannot be downloaded for the stand-in fails the test, also in a normal run | **Simpler alternative:** the same warning as for the real install | **Why not enough:** AC-10 names only the install; without these files the quick start would not be tested at all. As before this feature (2026-12-28)
+
+## Implementation
+Built as planned. Notes:
+- The quick start runs before a backup target is set, as an operator's would; the backup test then adds the target and runs `up` again.
+- AC-7 counts the two clients the quick start needs (`submitter`, `evaluator`). The other two belong to the backup tests.
+- The stand-in's image is now made in `CheckPacks`, because both stack tests use it; before, it was part of `StackIT`.
+- While #42 is not merged, CI runs the end-to-end tests twice per run (once in the install step), so the added time counts twice.
