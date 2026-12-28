@@ -4,7 +4,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Compares off-deploy releases by the rules of Semantic Versioning. */
-final class Release {
+public final class Release {
 
   private static final Pattern VERSION =
       Pattern.compile(
@@ -19,7 +19,7 @@ final class Release {
    * @param than the other one
    * @return true if both are versions and the first is newer
    */
-  static boolean newer(String version, String than) {
+  public static boolean newer(String version, String than) {
     Matcher a = VERSION.matcher(version);
     Matcher b = VERSION.matcher(than);
     if (!a.matches() || !b.matches()) {

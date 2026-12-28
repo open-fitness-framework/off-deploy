@@ -1,0 +1,4 @@
+# The secrets of this stack never go into git.
+secrets/
+# Files off-deploy downloads and rebuilds.
+packs/

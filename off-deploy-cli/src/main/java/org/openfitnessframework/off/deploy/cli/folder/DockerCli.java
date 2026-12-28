@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -19,6 +20,8 @@ public final class DockerCli implements DockerHost {
   private static final Duration PULL = Duration.ofMinutes(30);
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final int MAX_MESSAGE = 300;
+  private static final Pattern NO_SUCH_IMAGE =
+      Pattern.compile("manifest unknown|manifest for .* not found|: not found$");
 
   private final ProcessRunner runner;
   private final @Nullable String hostname;
@@ -175,7 +178,12 @@ public final class DockerCli implements DockerHost {
   public String pull(ImageReference reference) throws DockerException {
     ProcessRunner.Result pulled = docker(PULL, "pull", "--quiet", reference.toString());
     if (pulled.exitCode() != 0) {
-      throw new DockerException(DockerException.Kind.REGISTRY_UNREACHABLE, firstLine(pulled.err()));
+      String message = firstLine(pulled.err());
+      throw new DockerException(
+          NO_SUCH_IMAGE.matcher(message).find()
+              ? DockerException.Kind.NOT_FOUND
+              : DockerException.Kind.REGISTRY_UNREACHABLE,
+          message);
     }
     List<String> digests = repoDigests(reference.toString());
     String only = digests.size() == 1 ? digests.get(0) : null;
@@ -190,6 +198,38 @@ public final class DockerCli implements DockerHost {
     throw new DockerException(
         DockerException.Kind.FAILED,
         "Docker reports no registry digest for " + reference.repository());
+  }
+
+  @Override
+  public boolean has(ImageReference reference) {
+    return docker(SHORT, "image", "inspect", "--format", "{{.Id}}", reference.toString()).exitCode()
+        == 0;
+  }
+
+  @Override
+  public java.util.Map<String, String> serviceImages(String project) {
+    ProcessRunner.Result listed =
+        docker(
+            SHORT,
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--filter",
+            "label=com.docker.compose.project=" + project,
+            "--filter",
+            "label=com.docker.compose.oneoff=False",
+            "--format",
+            "{{.Label \"com.docker.compose.service\"}} {{.Image}}");
+    java.util.Map<String, String> images = new java.util.LinkedHashMap<>();
+    if (listed.exitCode() == 0) {
+      for (String line : listed.out().split("\n", -1)) {
+        String[] parts = line.strip().split(" ", 2);
+        if (parts.length == 2) {
+          images.putIfAbsent(parts[0], parts[1]);
+        }
+      }
+    }
+    return images;
   }
 
   @Override

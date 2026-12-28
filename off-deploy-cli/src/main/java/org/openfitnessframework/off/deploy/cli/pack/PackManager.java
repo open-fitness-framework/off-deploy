@@ -150,6 +150,10 @@ public final class PackManager {
 
   /** Reads packs.yaml, repairs an interrupted change, does the work and tidies up. */
   private int work(Duration timeout, Work work) {
+    return work(timeout, true, work);
+  }
+
+  private int work(Duration timeout, boolean undo, Work work) {
     PacksFile current;
     try {
       current = PacksFile.read(file);
@@ -158,7 +162,7 @@ public final class PackManager {
       return 2;
     }
     try {
-      return work.run(recover(current, timeout));
+      return work.run(undo ? recover(current, timeout) : current);
     } catch (PackException e) {
       return report(e.finding());
     } finally {
@@ -740,11 +744,14 @@ public final class PackManager {
    *
    * @param json whether to print one JSON document
    * @param timeout how long to wait for the services if an interrupted change has to be undone
+   * @param undo whether to undo it; not while {@code .env} names another release than the services
+   *     run with, because undoing restarts them
    * @return the exit code
    */
-  public int list(boolean json, Duration timeout) {
+  public int list(boolean json, Duration timeout, boolean undo) {
     return work(
         timeout,
+        undo,
         current -> {
           List<Map<String, Object>> packs = new ArrayList<>();
           for (Pack pack : current.packs()) {
@@ -835,7 +842,7 @@ public final class PackManager {
         for (Stored stored : target.installed()) {
           Finding tooNew = PackRegistration.needsNewerOfe(stored, 2);
           if (tooNew != null) {
-            return report(tooNew);
+            return report(stack.described(tooNew));
           }
         }
         warnMemory(target);
@@ -873,9 +880,32 @@ public final class PackManager {
       }
       return code;
     } catch (PackException e) {
-      return report(e.finding());
+      return report(stack.described(e.finding()));
     } finally {
       tidy();
+    }
+  }
+
+  /**
+   * Whether this release can use the packs {@code packs.yaml} lists; downloads missing files first.
+   * Changes neither the stack nor {@code packs.yaml}.
+   *
+   * @return the error, or null
+   */
+  public @Nullable Finding prepare() {
+    try {
+      PacksFile current = PacksFile.read(file);
+      for (Stored stored : materialize(current).installed()) {
+        Finding tooNew = PackRegistration.needsNewerOfe(stored, 2);
+        if (tooNew != null) {
+          return tooNew;
+        }
+      }
+      return null;
+    } catch (PacksFile.InvalidException e) {
+      return PackRegistration.invalid(e).get(0);
+    } catch (PackException e) {
+      return e.finding();
     }
   }
 

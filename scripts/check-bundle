@@ -1,5 +1,5 @@
 #!/bin/sh
-# Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics, check-pack and backup files)
+# Renders the Compose bundle the way the CLI passes it (base, local, s3, metrics, check-pack, backup and database files)
 # with every variable the CLI sets, and fails on an invalid file or a variable the CLI does not set.
 # Used by the check compose-bundle in .factory/setup.json. Only test values, no secret.
 set -eu
@@ -46,6 +46,8 @@ render -f "$bundle/compose.yml" -f "$bundle/compose.local.yml" -f "$bundle/compo
   -f "$bundle/compose.metrics.yml" -f "$bundle/compose.packs.yml" -f "$bundle/compose.plugins.yml" \
   -f "$bundle/compose.artifacts.yml" -f "$bundle/compose.definitions.yml" \
   -f "$bundle/compose.backup.yml" -f "$bundle/compose.backup-folder.yml"
+
+OFF_DEPLOY_DATABASE_IMAGE=postgres:check render -f "$bundle/compose.yml" -f "$bundle/compose.database.yml"
 
 json() {
   docker compose --project-name check --project-directory "$work" --env-file "$work/empty.env" \

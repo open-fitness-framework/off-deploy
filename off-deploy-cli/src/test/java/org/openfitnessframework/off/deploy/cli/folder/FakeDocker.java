@@ -30,6 +30,14 @@ public final class FakeDocker implements DockerHost {
   public final List<String> pulled = new ArrayList<>();
   public final Map<String, Map<String, String>> serviceEnvironments = new HashMap<>();
 
+  /** The digest of each reference the registry has besides the usual one, without its digest. */
+  public final Map<String, String> digests = new HashMap<>();
+
+  /** The references that need not be pulled. */
+  public final List<String> present = new ArrayList<>();
+
+  public final Map<String, Map<String, String>> images = new HashMap<>();
+
   /** The default fake. */
   public FakeDocker() {}
 
@@ -65,7 +73,17 @@ public final class FakeDocker implements DockerHost {
     if (pullFailure != null) {
       throw pullFailure;
     }
-    return DIGEST;
+    return digests.getOrDefault(reference.repository() + ":" + reference.tag(), DIGEST);
+  }
+
+  @Override
+  public boolean has(ImageReference reference) {
+    return present.contains(reference.toString());
+  }
+
+  @Override
+  public Map<String, String> serviceImages(String project) {
+    return images.getOrDefault(project, Map.of());
   }
 
   @Override

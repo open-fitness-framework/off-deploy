@@ -1,5 +1,7 @@
 package org.openfitnessframework.off.deploy.cli;
 
+import org.openfitnessframework.off.deploy.cli.folder.ReleaseRecord;
+import org.openfitnessframework.off.deploy.cli.folder.RestoreMarker;
 import org.openfitnessframework.off.deploy.cli.stack.Stack;
 import org.openfitnessframework.off.deploy.cli.stack.StackEnvironment;
 import picocli.CommandLine.Command;
@@ -30,6 +32,9 @@ final class PackListCommand extends StackCommand {
 
   @Override
   int run(Stack stack, StackEnvironment environment) {
-    return packs(stack, environment).list(json, UpCommand.DEFAULT_WAIT);
+    ReleaseRecord record = record();
+    boolean undo =
+        record != null && changedFrom(record) == null && RestoreMarker.rollback(folder()) == null;
+    return packs(stack, environment).list(json, UpCommand.DEFAULT_WAIT, undo);
   }
 }

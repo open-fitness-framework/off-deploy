@@ -15,6 +15,8 @@ public final class Registry {
 
   private final List<Setting> settings;
   private final Map<String, Setting> byName;
+  private final Map<String, String> renamed;
+  private final Map<String, String> removed;
   private final List<Secret> secrets;
   private final List<SettingsRule> rules;
   private final List<FolderCheck> folderChecks;
@@ -24,6 +26,8 @@ public final class Registry {
 
   private Registry(List<FolderRegistration> registrations) {
     List<Setting> allSettings = new ArrayList<>();
+    Map<String, String> allRenamed = new LinkedHashMap<>();
+    Map<String, String> allRemoved = new LinkedHashMap<>();
     List<Secret> allSecrets = new ArrayList<>();
     List<SettingsRule> allRules = new ArrayList<>();
     List<FolderCheck> allChecks = new ArrayList<>();
@@ -32,6 +36,8 @@ public final class Registry {
     List<String> allIgnored = new ArrayList<>();
     for (FolderRegistration registration : registrations) {
       allSettings.addAll(registration.settings());
+      allRenamed.putAll(registration.renamed());
+      allRemoved.putAll(registration.removed());
       allSecrets.addAll(registration.secrets());
       allRules.addAll(registration.rules());
       allChecks.addAll(registration.folderChecks());
@@ -46,6 +52,17 @@ public final class Registry {
         throw new IllegalStateException("the setting " + setting.name() + " is registered twice");
       }
     }
+    for (Map.Entry<String, String> entry : allRenamed.entrySet()) {
+      if (names.containsKey(entry.getKey()) || !names.containsKey(entry.getValue())) {
+        throw new IllegalStateException(
+            "the setting " + entry.getKey() + " cannot be renamed to " + entry.getValue());
+      }
+    }
+    for (String name : allRemoved.keySet()) {
+      if (names.containsKey(name) || allRenamed.containsKey(name)) {
+        throw new IllegalStateException("the removed setting " + name + " is still registered");
+      }
+    }
     Set<String> files = new HashSet<>();
     for (Secret secret : allSecrets) {
       if (!files.add(secret.fileName())) {
@@ -54,6 +71,8 @@ public final class Registry {
     }
     this.settings = List.copyOf(allSettings);
     this.byName = Map.copyOf(names);
+    this.renamed = Map.copyOf(allRenamed);
+    this.removed = Map.copyOf(allRemoved);
     this.secrets = List.copyOf(allSecrets);
     this.rules = List.copyOf(allRules);
     this.folderChecks = List.copyOf(allChecks);
@@ -102,6 +121,47 @@ public final class Registry {
    */
   public Optional<Setting> setting(String name) {
     return Optional.ofNullable(byName.get(name));
+  }
+
+  /**
+   * The settings that got another name.
+   *
+   * @return the new name by old name
+   */
+  public Map<String, String> renamed() {
+    return renamed;
+  }
+
+  /**
+   * The settings that were removed.
+   *
+   * @return what the operator does now, by name
+   */
+  public Map<String, String> removed() {
+    return removed;
+  }
+
+  /**
+   * Every registered setting's value: the given one, else its default. A deployment folder of an
+   * earlier release lacks later settings, which then have their defaults (PROJ-11, AC-19).
+   *
+   * @param given the settings found in {@code .env}
+   * @return the values, in the settings' order
+   */
+  public Map<String, String> effective(Map<String, String> given) {
+    Map<String, String> known = new LinkedHashMap<>();
+    for (Setting setting : settings) {
+      if (setting.derivedDefault() == null) {
+        known.put(setting.name(), setting.defaultValue());
+      }
+    }
+    known.putAll(given);
+    Map<String, String> values = new LinkedHashMap<>();
+    for (Setting setting : settings) {
+      String value = given.get(setting.name());
+      values.put(setting.name(), value == null ? setting.defaultFor(known) : value);
+    }
+    return values;
   }
 
   /**

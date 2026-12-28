@@ -10,7 +10,7 @@ import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
  *
  * @param target where backups go
  * @param stack the stack's name, which marks its backups in a shared target
- * @param release the off-deploy release that runs
+ * @param release the off-deploy release the backups are of
  * @param time the time of the daily backup, UTC
  * @param keep how many backups are kept
  * @param secrets whether backups include {@code secrets/}
@@ -37,6 +37,11 @@ record BackupSettings(
 
   /** The variable with a folder that replaces {@code /backup} in tests. */
   static final String ROOT = "OFF_DEPLOY_BACKUP_ROOT";
+
+  /**
+   * The variable with the release a backup is of, when a newer release makes it (PROJ-11, EC-2).
+   */
+  static final String RELEASE = "OFF_DEPLOY_BACKUP_RELEASE";
 
   /** The variable with a PostgreSQL server that replaces the stack's in tests. */
   static final String DATABASE = "OFF_DEPLOY_BACKUP_DATABASE";
@@ -103,7 +108,7 @@ record BackupSettings(
     return new BackupSettings(
         new BackupTarget(environment.getOrDefault(BackupRegistration.TARGET, "")),
         environment.getOrDefault("STACK_NAME", ""),
-        environment.getOrDefault("APP_VERSION", ""),
+        environment.getOrDefault(RELEASE, environment.getOrDefault("APP_VERSION", "")),
         LocalTime.parse(environment.getOrDefault(BackupRegistration.TIME, "03:00")),
         new Retention.Keep(
             Integer.parseInt(environment.getOrDefault(BackupRegistration.KEEP_DAILY, "7")),

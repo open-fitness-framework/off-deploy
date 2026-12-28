@@ -50,8 +50,10 @@ public interface DockerHost {
     public enum Kind {
       /** The Engine does not answer. */
       ENGINE_UNREACHABLE,
-      /** The registry does not answer or does not have the image. */
+      /** The registry does not answer or refuses, or the image cannot be stored. */
       REGISTRY_UNREACHABLE,
+      /** The registry answers and has no such image. */
+      NOT_FOUND,
       /** The Engine answered with an error. */
       FAILED
     }
@@ -122,6 +124,27 @@ public interface DockerHost {
    * @throws DockerException if the registry cannot be reached or has no such image
    */
   String pull(ImageReference reference) throws DockerException;
+
+  /**
+   * Whether the Engine has an image.
+   *
+   * @param reference the image
+   * @return true if it need not be pulled
+   */
+  default boolean has(ImageReference reference) {
+    return false;
+  }
+
+  /**
+   * The images of the existing containers (running or not) of a Compose project, without those of
+   * single steps.
+   *
+   * @param project the Compose project name
+   * @return the image reference each was created with, by service; empty if they cannot be read
+   */
+  default java.util.Map<String, String> serviceImages(String project) {
+    return java.util.Map.of();
+  }
 
   /**
    * The environment of an existing container (running or not) of one service of a Compose project.

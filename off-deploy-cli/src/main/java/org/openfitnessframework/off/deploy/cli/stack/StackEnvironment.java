@@ -16,7 +16,6 @@ import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
 import org.openfitnessframework.off.deploy.cli.folder.HostNames;
 import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.Registry;
-import org.openfitnessframework.off.deploy.cli.folder.Setting;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.TokenRegistration;
 
@@ -75,6 +74,14 @@ public record StackEnvironment(
   /** The bundle file that lets the steps of a restore write. */
   public static final String RESTORE = "compose.restore.yml";
 
+  /**
+   * The bundle file that runs the database of another release, for an upgrade of a stopped stack.
+   */
+  public static final String DATABASE = "compose.database.yml";
+
+  /** The variable with the image {@link #DATABASE} runs. */
+  public static final String DATABASE_IMAGE = "OFF_DEPLOY_DATABASE_IMAGE";
+
   /** Every bundle file. */
   static final List<String> BUNDLE =
       List.of(
@@ -88,7 +95,8 @@ public record StackEnvironment(
           DEFINITIONS,
           BACKUP,
           BACKUP_FOLDER,
-          RESTORE);
+          RESTORE,
+          DATABASE);
 
   /** The file the CLI writes the set operator details to, in its working folder. */
   public static final String OPERATOR_ENV = "ofc-operator.env";
@@ -114,18 +122,7 @@ public record StackEnvironment(
    */
   public static @Nullable StackEnvironment of(
       FolderAccess.Opened opened, Registry registry, Path workDir, List<Finding> findings) {
-    Map<String, String> defaults = new LinkedHashMap<>();
-    for (Setting setting : registry.settings()) {
-      if (setting.derivedDefault() == null) {
-        defaults.put(setting.name(), setting.defaultValue());
-      }
-    }
-    defaults.putAll(opened.values());
-    Map<String, String> values = new LinkedHashMap<>();
-    for (Setting setting : registry.settings()) {
-      String value = opened.values().get(setting.name());
-      values.put(setting.name(), value == null ? setting.defaultFor(defaults) : value);
-    }
+    Map<String, String> values = registry.effective(opened.values());
     HostNames hosts = StackRegistration.hosts(values);
     String project = values.getOrDefault(CoreRegistration.STACK_NAME, "");
     if (hosts == null || project.isEmpty()) {

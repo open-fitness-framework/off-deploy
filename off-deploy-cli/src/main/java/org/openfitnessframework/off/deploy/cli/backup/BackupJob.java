@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
+import org.openfitnessframework.off.deploy.cli.folder.ReleaseRecord;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
 import org.openfitnessframework.off.deploy.cli.stack.StackTools;
 
@@ -300,7 +301,14 @@ final class BackupJob {
   private void removeOld(Restic restic, Instant now) throws BackupException {
     List<Restic.Snapshot> snapshots = restic.snapshots();
     List<Backup> complete = Restic.complete(snapshots);
-    Set<String> kept = Retention.kept(complete, settings.keep());
+    Set<String> ofUpgrades;
+    try {
+      ofUpgrades = ReleaseRecord.read(settings.paths().deployment()).protectedBackups(now);
+    } catch (IOException e) {
+      throw new BackupException(
+          "reading which backups belong to upgrades", String.valueOf(e.getMessage()));
+    }
+    Set<String> kept = Retention.kept(complete, settings.keep(), ofUpgrades);
     List<String> runs =
         complete.stream().filter(b -> kept.contains(b.id())).map(Backup::run).toList();
     List<String> completeRuns = complete.stream().map(Backup::run).toList();

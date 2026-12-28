@@ -96,6 +96,40 @@ final class EnvFile {
     return stripped.isEmpty() || stripped.startsWith("#");
   }
 
+  /**
+   * The text with another value for a setting; every other character stays, also the value's quotes
+   * and a comment after it.
+   *
+   * @param key the setting; the file has it
+   * @param value the value, without characters that need quotes
+   * @return the text
+   */
+  String with(String key, String value) {
+    int offset = 0;
+    int start = -1;
+    int end = -1;
+    for (String line : text.split("\n", -1)) {
+      Matcher matcher =
+          LINE.matcher(line.endsWith("\r") ? line.substring(0, line.length() - 1) : line);
+      if (matcher.matches() && matcher.group(1).equals(key)) {
+        String raw = matcher.group(2);
+        char quote = raw.isEmpty() ? ' ' : raw.charAt(0);
+        boolean quoted = quote == '"' || quote == '\'';
+        start = offset + matcher.start(2) + (quoted ? 1 : 0);
+        String old = value(raw);
+        end =
+            quoted
+                ? offset + matcher.start(2) + raw.indexOf(quote, 1)
+                : start + (old == null ? raw : old).length();
+      }
+      offset += line.length() + 1;
+    }
+    if (start < 0 || end < start) {
+      throw new IllegalArgumentException(".env has no line for " + key);
+    }
+    return text.substring(0, start) + value + text.substring(end);
+  }
+
   List<Entry> entries() {
     return entries;
   }

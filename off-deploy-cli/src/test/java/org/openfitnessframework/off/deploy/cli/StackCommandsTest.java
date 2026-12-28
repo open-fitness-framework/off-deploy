@@ -74,6 +74,7 @@ class StackCommandsTest {
     final List<Map<String, String>> environments = new ArrayList<>();
     Function<String, ProcessRunner.Result> responder = line -> OK;
     int attachCode;
+    java.util.function.@Nullable ToIntFunction<List<String>> attached;
 
     @Override
     public ProcessRunner.Result run(
@@ -96,7 +97,7 @@ class StackCommandsTest {
     public int attach(List<String> command, Map<String, String> environment) {
       calls.add(command);
       environments.add(environment);
-      return attachCode;
+      return attached == null ? attachCode : attached.applyAsInt(command);
     }
 
     List<String> lines() {

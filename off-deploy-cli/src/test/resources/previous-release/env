@@ -1,0 +1,221 @@
+# Settings of this off-deploy deployment folder, written by off-deploy setup.
+# One KEY=value per line. Run off-deploy check after every change.
+# Secrets are not here: they are files in secrets/, which never goes into git.
+
+# ==== Release ====
+
+# The off-deploy release this folder runs, with tag and digest; changed only by off-deploy upgrade.
+# Default: written by off-deploy setup --image.
+# Example: OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:1.0.0@sha256:<64 hex digits>
+OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+# ==== Identity ====
+
+# The name of the stack's Compose project on this host; its containers and volumes carry it, so it must be unique per host.
+# Default: the folder's name, in lower case.
+# Example: STACK_NAME=off-production
+STACK_NAME=oldfolder
+
+# The organisation of every account in accounts.yaml that names no org; it owns their OFE jobs and OFC entries, so never change it once clients use the stack.
+# Default: DOMAIN in domain mode, local in local mode.
+# Example: STACK_ORG=example.org
+STACK_ORG=local
+
+# ==== Hosts and TLS ====
+
+# local: the stack answers at *.localhost on this host; domain: the stack answers at public host names under DOMAIN with certificates from an ACME CA.
+# Default: local.
+# Example: MODE=domain
+MODE=local
+
+# The domain in domain mode; the host names ofe., ofc., ova. and auth. under it are derived from it.
+# Default: empty.
+# Example: DOMAIN=example.org
+DOMAIN=
+
+# Overrides the host name of the OFE (engine) in domain mode (empty: ofe.<DOMAIN>).
+# Default: empty.
+# Example: OFE_HOST=ofe.example.net
+OFE_HOST=
+
+# Overrides the host name of the OFC (catalogue) in domain mode (empty: ofc.<DOMAIN>).
+# Default: empty.
+# Example: OFC_HOST=ofc.example.net
+OFC_HOST=
+
+# Overrides the host name of the OVA (evaluator) in domain mode (empty: ova.<DOMAIN>).
+# Default: empty.
+# Example: OVA_HOST=ova.example.net
+OVA_HOST=
+
+# Overrides the host name of the token server in domain mode (empty: auth.<DOMAIN>).
+# Default: empty.
+# Example: AUTH_HOST=auth.example.net
+AUTH_HOST=
+
+# The host port the proxy answers HTTP on (redirects to HTTPS); domain mode needs 80.
+# Default: 80.
+# Example: HTTP_PORT=8080
+HTTP_PORT=80
+
+# The host port the proxy answers HTTPS on; domain mode needs 443, local mode puts it into the URLs.
+# Default: 443.
+# Example: HTTPS_PORT=8443
+HTTPS_PORT=443
+
+# ==== Operator details ====
+
+# Who operates this stack, shown in the OFC's page footer.
+# Default: empty.
+# Example: OPERATOR_NAME=Example Mapping Agency
+OPERATOR_NAME=
+
+# The operator's web site, linked in the OFC's page footer.
+# Default: empty.
+# Example: OPERATOR_URL=https://example.org/
+OPERATOR_URL=
+
+# The operator's legal notice, linked in the OFC's page footer.
+# Default: empty.
+# Example: LEGAL_NOTICE_URL=https://example.org/legal-notice
+LEGAL_NOTICE_URL=
+
+# The operator's privacy statement, linked in the OFC's page footer.
+# Default: empty.
+# Example: PRIVACY_URL=https://example.org/privacy
+PRIVACY_URL=
+
+# A public contact address, shown in the OFC's page footer; in domain mode also the address the ACME CA writes to.
+# Default: empty.
+# Example: CONTACT_EMAIL=catalogue@example.org
+CONTACT_EMAIL=
+
+# ==== Artifact storage ====
+
+# Where the OFC stores artifacts: file (a volume of the stack) or s3 (an S3-compatible bucket, with the settings below and off-deploy secret set s3-secret-key).
+# Default: file.
+# Example: OFC_BLOB_STORE=s3
+OFC_BLOB_STORE=file
+
+# The S3 endpoint with s3 (empty: AWS).
+# Default: empty.
+# Example: S3_ENDPOINT=https://s3.eu-central-1.example.net
+S3_ENDPOINT=
+
+# The S3 region with s3.
+# Default: us-east-1.
+# Example: S3_REGION=eu-central-1
+S3_REGION=us-east-1
+
+# The bucket with s3, with versioning and object lock in governance mode.
+# Default: empty.
+# Example: S3_BUCKET=ofc-artifacts
+S3_BUCKET=
+
+# The access key id with s3; its secret key is secrets/s3-secret-key.
+# Default: empty.
+# Example: S3_ACCESS_KEY_ID=AKIAEXAMPLE
+S3_ACCESS_KEY_ID=
+
+# true for path-style addressing (most S3-compatible stores such as MinIO), false for virtual-hosted style (AWS).
+# Default: false.
+# Example: S3_PATH_STYLE=true
+S3_PATH_STYLE=false
+
+# ==== Resources ====
+
+# The memory limit of proxy, in bytes or with M or G.
+# Default: 128M.
+# Example: PROXY_MEMORY=768M
+PROXY_MEMORY=128M
+
+# The memory limit of ofc, in bytes or with M or G.
+# Default: 512M.
+# Example: OFC_MEMORY=768M
+OFC_MEMORY=512M
+
+# The memory limit of ova, in bytes or with M or G.
+# Default: 1G.
+# Example: OVA_MEMORY=2G
+OVA_MEMORY=1G
+
+# The memory limit of postgres, in bytes or with M or G.
+# Default: 1G.
+# Example: POSTGRES_MEMORY=2G
+POSTGRES_MEMORY=1G
+
+# The memory limit of token-server, in bytes or with M or G.
+# Default: 256M.
+# Example: TOKEN_SERVER_MEMORY=768M
+TOKEN_SERVER_MEMORY=256M
+
+# The memory limit of the OFE (engine), in bytes or with M or G; its heap is half of it.
+# Default: 1G.
+# Example: OFE_MEMORY=2G
+OFE_MEMORY=1G
+
+# The memory limit of the OFE's check runner, in bytes or with M or G; at least 2498M (the runner and two check workers of 768 MiB).
+# Default: 2.5G.
+# Example: RUNNER_MEMORY=4G
+RUNNER_MEMORY=2.5G
+
+# The CPUs the OFE's check runner may use; it runs that many checks at once.
+# Default: 2.
+# Example: RUNNER_CPUS=1.5
+RUNNER_CPUS=2
+
+# ==== Metrics ====
+
+# on: the OFC, the OVA and the token server serve metrics on port 9464 on the internal network <STACK_NAME>-metrics, for your own Prometheus; nothing is published.
+# Default: off.
+# Example: METRICS=on
+METRICS=off
+
+# ==== Check packs ====
+
+# The GitHub owners whose check packs may be installed, separated by commas; a pack's plug-in JAR is as trusted as the OFE's signing key.
+# Default: open-fitness-framework.
+# Example: PACK_OWNERS=open-fitness-framework,example-agency
+PACK_OWNERS=open-fitness-framework
+
+# ==== Backup ====
+
+# Where the daily backup goes: a folder on this host (absolute path, on another disk) or an S3 address s3:https://<host>/<bucket>/<folder>; empty for no backups. Needs off-deploy secret set backup-password.
+# Default: empty.
+# Example: BACKUP_TARGET=s3:https://s3.example.org/my-backups/off
+BACKUP_TARGET=
+
+# The time of the daily backup, in UTC.
+# Default: 03:00.
+# Example: BACKUP_TIME=01:30
+BACKUP_TIME=03:00
+
+# How many daily backups are kept.
+# Default: 7.
+# Example: BACKUP_KEEP_DAILY=14
+BACKUP_KEEP_DAILY=7
+
+# How many weekly backups are kept.
+# Default: 4.
+# Example: BACKUP_KEEP_WEEKLY=8
+BACKUP_KEEP_WEEKLY=4
+
+# How many monthly backups are kept.
+# Default: 12.
+# Example: BACKUP_KEEP_MONTHLY=24
+BACKUP_KEEP_MONTHLY=12
+
+# on: backups include secrets/, with the OFE's signing key; whoever has the backup and its password can then sign reports in your name. off: keep a copy of secrets/ elsewhere yourself.
+# Default: off.
+# Example: BACKUP_SECRETS=on
+BACKUP_SECRETS=off
+
+# The memory limit of the backup service, in bytes or with M or G; at least 256M.
+# Default: 512M.
+# Example: BACKUP_MEMORY=1G
+BACKUP_MEMORY=512M
+
+# The access key id of an S3 target; its secret key is secrets/backup-s3-secret-key (off-deploy secret set backup-s3-secret-key).
+# Default: empty.
+# Example: BACKUP_S3_ACCESS_KEY_ID=AKIAEXAMPLE
+BACKUP_S3_ACCESS_KEY_ID=

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -66,7 +67,7 @@ class ScheduleTest {
                 backup(
                     Instant.parse("2025-08-15T03:00:00Z").plusSeconds(86400L * day).toString())));
     backups.add(backup("2026-12-27T01:00:00Z")); // the older one of the newest day
-    var kept = Retention.kept(backups, new Retention.Keep(7, 4, 12));
+    var kept = Retention.kept(backups, new Retention.Keep(7, 4, 12), Set.of());
 
     assertThat(kept)
         .contains(
@@ -86,9 +87,10 @@ class ScheduleTest {
     assertThat(
             Retention.kept(
                 List.of(backup("2026-12-01T03:00:00Z"), backup("2026-12-02T03:00:00Z")),
-                new Retention.Keep(0, 0, 0)))
+                new Retention.Keep(0, 0, 0),
+                Set.of()))
         .containsExactly("2026-12-02T03:00:00Z");
-    assertThat(Retention.kept(List.of(), new Retention.Keep(7, 4, 12))).isEmpty();
+    assertThat(Retention.kept(List.of(), new Retention.Keep(7, 4, 12), Set.of())).isEmpty();
   }
 
   @ParameterizedTest

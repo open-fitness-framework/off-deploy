@@ -378,6 +378,39 @@ class BackupServiceTest {
     assertThat(programs.lines()).anyMatch(l -> l.startsWith("restic prune"));
   }
 
+  // PROJ-11, AC-17 and EC-2
+
+  @Test
+  void theBackupOfAnUpgradeIsKeptFor30DaysAndNamesThePreviousRelease() throws Exception {
+    environment.putAll(
+        Map.of("BACKUP_KEEP_DAILY", "1", "BACKUP_KEEP_WEEKLY", "0", "BACKUP_KEEP_MONTHLY", "0"));
+    environment.put("OFF_DEPLOY_BACKUP_RELEASE", "1.2.2");
+    JsonNode made = step("once").path("backup");
+    assertThat(made.path("release").asString("")).isEqualTo("1.2.2");
+    environment.remove("OFF_DEPLOY_BACKUP_RELEASE");
+    String upgrade = made.path("id").asString("");
+    write(
+        "deployment/secrets/.release.json",
+        "{\"keptBackups\":[{\"id\":\"%s\",\"time\":\"%s\",\"target\":\"/mnt/backup\"}]}"
+            .formatted(upgrade, made.path("time").asString("")));
+
+    clock.now = clock.now.plus(Duration.ofDays(29));
+    step("once");
+    clock.now = clock.now.plus(Duration.ofHours(23));
+    step("once");
+    assertThat(manifests()).hasSize(2).contains(made.path("time").asString(""));
+
+    write("deployment/secrets/.release.json", "{broken");
+    assertThat(step("once").path("warning").asString("")).contains("belong to upgrades");
+    write(
+        "deployment/secrets/.release.json",
+        "{\"keptBackups\":[{\"id\":\"%s\",\"time\":\"%s\",\"target\":\"/mnt/backup\"}]}"
+            .formatted(upgrade, made.path("time").asString("")));
+    clock.now = clock.now.plus(Duration.ofHours(2));
+    step("once");
+    assertThat(manifests()).hasSize(1).doesNotContain(made.path("time").asString(""));
+  }
+
   @Test
   void aFailedRetentionIsAWarningOfASuccessfulBackup() {
     step("once");

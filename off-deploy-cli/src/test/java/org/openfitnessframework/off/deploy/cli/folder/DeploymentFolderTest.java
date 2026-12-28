@@ -413,14 +413,17 @@ class DeploymentFolderTest {
   void aMissingOrEmptySettingIsReported() throws Exception {
     Path dir = newFolder();
     replaceInEnv(dir, "\nSTACK_NAME=stack\n", "\nSTACK_NAME=\n");
-    replaceInEnv(dir, "\nAUTH_HOST=\n", "\n");
+    replaceInEnv(dir, "\nAUTH_HOST=\n", "\n"); // has a default (PROJ-11, AC-19)
 
     Report report = check(dir);
 
-    assertThat(codes(report)).containsExactly("SETTING_MISSING", "SETTING_MISSING");
-    assertThat(err.toString())
-        .contains("AUTH_HOST is not in .env. Run off-deploy setup")
-        .contains("STACK_NAME has no value");
+    assertThat(codes(report)).containsExactly("SETTING_MISSING");
+    assertThat(err.toString()).contains("STACK_NAME has no value");
+
+    replaceInEnv(dir, "\nSTACK_NAME=\n", "\n");
+    err.getBuffer().setLength(0);
+    assertThat(codes(check(dir))).containsExactly("SETTING_MISSING");
+    assertThat(err.toString()).contains("STACK_NAME is not in .env and has no default");
   }
 
   // AC-18, AC-24
@@ -723,7 +726,7 @@ class DeploymentFolderTest {
             + "\"\r\nSTACK_NAME='stack'  # the name\r\nMODE=local # mode\r\n  DOMAIN=\r\n";
     write(dir.resolve(".env"), operatorText);
 
-    assertThat(codes(check(dir))).containsOnly("SETTING_MISSING");
+    assertThat(check(dir).exitCode()).as(err.toString()).isZero();
     Report report = setup(dir);
     assertThat(report.exitCode()).as(err.toString()).isZero();
     assertThat(report.added())
@@ -788,7 +791,7 @@ class DeploymentFolderTest {
         };
     registry = TestTools.registry(later);
 
-    assertThat(codes(check(dir))).containsExactly("SETTING_MISSING", "SECRET_MISSING");
+    assertThat(codes(check(dir))).containsExactly("SECRET_MISSING");
 
     Report report = setup(dir);
     assertThat(report.exitCode()).as(err.toString()).isZero();

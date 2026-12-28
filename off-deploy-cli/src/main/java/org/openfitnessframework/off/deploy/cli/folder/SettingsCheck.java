@@ -28,7 +28,7 @@ final class SettingsCheck {
   private SettingsCheck() {}
 
   /**
-   * Reads the file: unreadable lines, duplicate and unknown keys.
+   * Reads the file: unreadable lines, duplicate, unknown, renamed and removed keys.
    *
    * @param file the settings file
    * @param registry the registry
@@ -45,23 +45,65 @@ final class SettingsCheck {
                   + " is not a setting. Write it as KEY=value, or start it with # to make it a"
                   + " comment"));
     }
-    Map<String, Integer> firstLine = new HashMap<>();
+    Map<String, EnvFile.Entry> firsts = new HashMap<>();
     Map<String, String> values = new LinkedHashMap<>();
     for (EnvFile.Entry entry : file.entries()) {
-      Integer first = firstLine.putIfAbsent(entry.key(), entry.line());
+      String removed = registry.removed().get(entry.key());
+      if (removed != null) {
+        findings.add(
+            Finding.warning(
+                "SETTING_REMOVED",
+                entry.key()
+                    + " (.env line "
+                    + entry.line()
+                    + ") is no longer a setting and is ignored. "
+                    + removed
+                    + ", then remove the line"));
+        continue;
+      }
+      String name = registry.renamed().getOrDefault(entry.key(), entry.key());
+      EnvFile.Entry first = firsts.putIfAbsent(name, entry);
+      if (first != null && !first.key().equals(entry.key())) {
+        findings.add(
+            Finding.error(
+                "SETTING_DUPLICATE",
+                first.key()
+                    + " (.env line "
+                    + first.line()
+                    + ") and "
+                    + entry.key()
+                    + " (line "
+                    + entry.line()
+                    + ") are the same setting, which is now called "
+                    + name
+                    + ". Keep only "
+                    + name));
+        continue;
+      }
       if (first != null) {
         findings.add(
             Finding.error(
                 "SETTING_DUPLICATE",
                 entry.key()
                     + " is set twice in .env, on lines "
-                    + first
+                    + first.line()
                     + " and "
                     + entry.line()
                     + ". Remove one of them"));
         continue;
       }
-      if (registry.setting(entry.key()).isEmpty()) {
+      if (!name.equals(entry.key())) {
+        findings.add(
+            Finding.warning(
+                "SETTING_RENAMED",
+                entry.key()
+                    + " (.env line "
+                    + entry.line()
+                    + ") is now called "
+                    + name
+                    + ". Its value still applies; rename it in .env"));
+      }
+      if (registry.setting(name).isEmpty()) {
         String suggestion = suggestion(entry.key(), registry);
         findings.add(
             Finding.error(
@@ -74,7 +116,7 @@ final class SettingsCheck {
                     + ". Fix the name in .env or remove the line"));
         continue;
       }
-      values.put(entry.key(), entry.value());
+      values.put(name, entry.value());
     }
     List<Setting> missing = new ArrayList<>();
     for (Setting setting : registry.settings()) {
@@ -94,12 +136,16 @@ final class SettingsCheck {
    */
   static List<Finding> validate(Result read, Registry registry) {
     List<Finding> findings = new ArrayList<>(read.findings());
+    Map<String, String> all = registry.effective(read.values());
     for (Setting setting : read.missing()) {
+      if (setting.check(all.getOrDefault(setting.name(), "")) == null) {
+        continue; // its default applies
+      }
       findings.add(
           Finding.error(
               "SETTING_MISSING",
               setting.name()
-                  + " is not in .env. Run off-deploy setup to add it with its default, or add it"
+                  + " is not in .env and has no default. Run off-deploy setup to add it, or add it"
                   + " yourself"));
     }
     for (Map.Entry<String, String> value : read.values().entrySet()) {
@@ -120,10 +166,6 @@ final class SettingsCheck {
                         + broken
                         + ". Fix it in .env"));
       }
-    }
-    Map<String, String> all = new HashMap<>();
-    for (Setting setting : registry.settings()) {
-      all.put(setting.name(), read.values().getOrDefault(setting.name(), ""));
     }
     for (SettingsRule rule : registry.rules()) {
       findings.addAll(rule.check(Map.copyOf(all)));

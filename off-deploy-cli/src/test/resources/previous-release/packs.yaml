@@ -1,0 +1,5 @@
+# The check packs of this stack, written by off-deploy pack install and pack remove.
+# Keep it in git: off-deploy up downloads and verifies exactly these releases again (sha256sums
+# is the SHA-256 of the release's SHA256SUMS). kept lists definitions of removed or replaced
+# packs that the evaluator still supports, so that earlier reports stay evaluable.
+packs: []
