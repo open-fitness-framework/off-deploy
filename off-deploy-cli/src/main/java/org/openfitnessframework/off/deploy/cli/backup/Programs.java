@@ -20,7 +20,7 @@ interface Programs {
    * How a program ended.
    *
    * @param exitCode its exit code; {@value #NOT_RUN} if it could not run or was stopped
-   * @param out its standard output
+   * @param out its standard output, also when it failed; empty if it could not run or was stopped
    */
   record Result(int exitCode, String out) {}
 
@@ -124,7 +124,7 @@ interface Programs {
       errorReaders.forEach(CompletableFuture::join);
       for (Process process : processes) {
         if (process.exitValue() != 0) {
-          return new Result(process.exitValue(), "");
+          return new Result(process.exitValue(), out.join());
         }
       }
       return new Result(0, out.join());

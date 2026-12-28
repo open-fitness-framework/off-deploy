@@ -36,6 +36,13 @@ class ProgramsTest {
     assertThat(programs.run(sh("exit 7"), Map.of(), LONG, line -> false).exitCode()).isEqualTo(7);
   }
 
+  /** restic names the snapshot it wrote also when it ends with 3 (PROJ-10, EC-3). */
+  @Test
+  void theOutputOfAFailedProgramIsKept() {
+    assertThat(programs.run(sh("echo summary; exit 3"), Map.of(), LONG, line -> false))
+        .isEqualTo(new Programs.Result(3, "summary\n"));
+  }
+
   @Test
   void stopsAfterTheTimeLimitOrWhenALineSaysSo() {
     assertThat(
