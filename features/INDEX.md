@@ -2,7 +2,7 @@
 
 > Central overview. `/init` creates the feature map, `/write-spec` the specs, the factory maintains the status.
 
-Next free ID: PROJ-19
+Next free ID: PROJ-20
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -16,7 +16,7 @@ Next free ID: PROJ-19
 | PROJ-8 | Local mode for the OFE: trusting Caddy's internal CA | Product | Planned | [PROJ-8-local-mode-for-the-ofe](PROJ-8-local-mode-for-the-ofe/) |
 | PROJ-9 | Check packs: install, remove, list | Product | Planned | [PROJ-9-check-packs](PROJ-9-check-packs/) |
 | PROJ-10 | Backup and restore with restic | Product | Planned | [PROJ-10-backup-and-restore](PROJ-10-backup-and-restore/) |
-| PROJ-11 | Releases and upgrades: version set, `upgrade`, compatibility of deployment folders, Renovate | Product | Roadmap | |
+| PROJ-11 | Upgrade and rollback of a stack, compatibility of deployment folders | Product | Planned | [PROJ-11-upgrade-and-rollback](PROJ-11-upgrade-and-rollback/) |
 | PROJ-12 | Stack end-to-end test in CI (the quick start in local mode) | Product | Roadmap | |
 | PROJ-13 | Quick start and operator guide | Product | Roadmap | |
 | PROJ-14 | Native secrets-store source (Infisical) for operator-provided secrets | Product | Roadmap | |
@@ -24,13 +24,14 @@ Next free ID: PROJ-19
 | PROJ-16 | Check packs from private GitHub repositories | Product | Roadmap | |
 | PROJ-17 | Local data folder: jobs on files of the operator's own machine in local mode | Product | Roadmap | |
 | PROJ-18 | Backups to an SFTP server | Product | Roadmap | |
+| PROJ-19 | Publishing releases: release workflow, version set in the release notes, Renovate for the pinned service images | Platform | Roadmap | |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-3
 P1: PROJ-5 (starts once PROJ-2 is done) → PROJ-4 (needs PROJ-3, PROJ-5) · PROJ-6 (needs PROJ-4, PROJ-5) → PROJ-7 (needs PROJ-4, PROJ-6)
 P2: PROJ-8 (needs PROJ-7 and OFE 0.4.0, which has the gateway CA setting) · PROJ-9 (needs PROJ-7) · PROJ-10 (needs PROJ-7, PROJ-9)
-P3: PROJ-11 (needs PROJ-5 to PROJ-7) → PROJ-12 (needs PROJ-8 to PROJ-11) → PROJ-13 (needs all)
+P3: PROJ-19 (before the first release) · PROJ-11 (needs PROJ-9, PROJ-10) → PROJ-12 (needs PROJ-8 to PROJ-11) → PROJ-13 (needs all)
 Later: PROJ-14 (needs PROJ-6) · PROJ-15 (needs PROJ-7, PROJ-10) · PROJ-16 (needs PROJ-9) · PROJ-17 (needs PROJ-8) · PROJ-18 (needs PROJ-10)
 Product features start once PROJ-2 is done.
 ```
