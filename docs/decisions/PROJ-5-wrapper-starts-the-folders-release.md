@@ -20,7 +20,7 @@ Operators install one `off-deploy` command per host (`docker run --rm <image> wr
 - Download the wrapper from GitHub Releases, or a copy in every folder: rejected in the spec.
 
 ## Consequences
-- Later commands (`up`, `down`, `status`, `upgrade`, …) read the folder and owner the same way and run the same release check; `upgrade` (PROJ-11) is the only command that changes `OFF_DEPLOY_IMAGE`.
+- Later commands (`up`, `down`, `status`, `upgrade`, …) read the folder and owner the same way and run the same release check; `upgrade` and `rollback` (PROJ-11) are the only commands that change `OFF_DEPLOY_IMAGE` (`rollback` added on 2026-12-28).
 - The CLI container runs as root because it holds the Docker socket anyway and must set owners.
 
 ## Check
