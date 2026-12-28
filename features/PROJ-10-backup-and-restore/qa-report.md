@@ -1,16 +1,16 @@
 # QA Report: PROJ-10 Backup and Restore with restic (#40)
 
 **Spec:** [spec.md](spec.md) · **Design:** [design.md](design.md)
-**Tested on:** 2026-12-28 · **Commit:** `8f8086a`, updated after the first CI run (on `7839f58`)
+**Tested on:** 2026-12-28 · **Commit:** `8f8086a`, updated after the first CI run (on `7839f58`) and after the first acceptance (on `f815bb8`)
 
 ## Result
-**Production-ready:** Yes, once the stack test `BackupIT` is green in CI
-- Acceptance criteria: 20 of 23 seen passing, AC-23 in the CI test environment; AC-16, AC-17 and AC-22 need a Docker daemon, which this container does not have. Their parts were tested here, the whole only runs in CI
+**Production-ready:** Yes, once the stack test `BackupIT` is green in CI on the reworked commit
+- Acceptance criteria: 23 of 23 seen passing. AC-16, AC-17 and AC-22 need a Docker daemon, which this container does not have: they passed in CI (`BackupIT` on `f815bb8`) and in the first acceptance, before the change to PostgreSQL's first start; AC-13 was fixed after it
 - Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open
 
 **How it was tested here:** *unit* = the commands and the service with fake Docker and fake programs; *trial* = the service's own code with the real restic 0.20.0, PostgreSQL 19 and an S3 store over TLS, outside a container; *bundle* = `scripts/check-bundle` with the real `docker compose config`. *BackupIT* is the stack test in CI.
 
-**First CI run of BackupIT:** 2 of 5 tests passed (backup to a folder; 10,000 files). The other three (same stack, new host, S3) failed on a wrong expectation of the test: after the restore it asked the OFE's job API for the report. The OFE keeps jobs in memory and forgets them at every restart, as its `docs/operations.md`, section 3, says; the reports stay in its data volume. The test now compares the report files in that volume, for the reports that must be there and for those that must be gone. The product code did not change. The checks after that point in the three tests have not run yet.
+**First CI run of BackupIT:** 2 of 5 tests passed (backup to a folder; 10,000 files). The other three (same stack, new host, S3) failed on a wrong expectation of the test: after the restore it asked the OFE's job API for the report. The OFE keeps jobs in memory and forgets them at every restart, as its `docs/operations.md`, section 3, says; the reports stay in its data volume. The test now compares the report files in that volume, for the reports that must be there and for those that must be gone. The product code did not change. With that change all five passed (on `f815bb8`).
 
 **After the first acceptance** (on `f815bb8`; `BackupIT` was green there, 5 of 5): two findings, both fixed.
 - *EC-3:* a record that vanished while it was read made the backup fail, because the output of a program with an exit code other than 0 was dropped, and with it the id of the snapshot. Tested with the real restic 0.20.0 while 4,000 files were deleted one by one: when restic ends with 3, the snapshot is now named; the old code fails there with the reported error. The fake restic of the unit tests now ends with 3 through a real process.
@@ -34,13 +34,13 @@ The changed first start inside a container has not run yet; `BackupIT` does that
 - ✅ AC-13: credentials reach restic and the PostgreSQL client only as files; not in arguments, environment or output (unit); PostgreSQL's first start shows no password (trial, bundle); BackupIT searches every command's output and the processes of PostgreSQL's first start
 - ✅ AC-14: `STACK_RUNNING` (unit)
 - ✅ AC-15: says what would be lost, exits 2, changes nothing (unit)
-- ⏳ AC-16: files, modes, owners and databases come back exactly, newer ones are gone (unit, trial); with the real services only in BackupIT
-- ⏳ AC-17: a minimal `.env` is completed, files and secrets are written (unit); with the real services only in BackupIT
+- ✅ AC-16: files, modes, owners and databases come back exactly, newer ones are gone (unit, trial); with the real services only in BackupIT (green on `f815bb8`)
+- ✅ AC-17: a minimal `.env` is completed, files and secrets are written (unit); with the real services only in BackupIT (green on `f815bb8`)
 - ✅ AC-18: missing files written, none overwritten, `<name>.restored`, `.env` setting by setting (unit)
 - ✅ AC-19: `ISSUER_KEY_CHANGED` with both key ids before any change (unit)
 - ✅ AC-20: `RESTORE_INCOMPLETE` for `up` and `backup` until a restore finishes (unit)
 - ✅ AC-21: newer release and another store refused (unit); the migration of an older backup is what every `up` does
-- ⏳ AC-22: backup and list with a folder and S3 over TLS, restore from a folder (trial); in the stack only in BackupIT
+- ✅ AC-22: backup and list with a folder and S3 over TLS, restore from a folder (trial); in the stack only in BackupIT (green on `f815bb8`)
 - ✅ AC-23: backup 21.9 s, restore 33.0 s in the CI test environment with `BACKUP_MEMORY=512M`, checksums identical (BackupIT)
 
 ## Edge Cases
@@ -71,7 +71,7 @@ The changed first start inside a container has not run yet; `BackupIT` does that
 - Not checked here: the vulnerability scan of the image with restic; it runs in CI.
 
 ## Automated Tests
-- Unit: 245 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI (first run: 2 green, 3 corrected as described above)
+- Unit: 245 in the CLI, all green, coverage limits met · E2E: `BackupIT` (5 ordered tests: backup, restore into the same stack, new host, S3, 10,000 files), compiled here, runs in CI (5 of 5 green on `f815bb8`)
 
 ## Screenshots
 None; the feature has no web interface.
