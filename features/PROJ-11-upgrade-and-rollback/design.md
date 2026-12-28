@@ -86,3 +86,12 @@ At the load from the spec (one stack per host, an upgrade every few weeks, up to
 - **Decision:** renamed and removed settings are registered by the feature that owns them | **Simpler alternative:** a list in the check | **Why not enough:** the record "Settings are registered per feature" keeps feature names out of the generic code (AC-20, AC-21) (2026-12-28) → record docs/decisions/PROJ-11-renamed-and-removed-settings-are-registered.md
 - **Decision:** the backups to keep are listed in `secrets/.release.json`, which the backup service reads | **Simpler alternative:** a mark on the backup itself | **Why not enough:** protection ends when the next upgrade has succeeded, which only the folder knows (AC-17) (2026-12-28)
 - **Decision:** an unfinished upgrade may continue to a newer release than the one it began with | **Simpler alternative:** only the same release | **Why not enough:** if a release is broken, its fix is the next one; the backup stays the one before the first attempt (AC-13) (2026-12-28)
+
+
+## Implementation
+What the build decided beyond the plan:
+- **`upgrade` on a stack that has never run** is refused (`STACK_NEVER_RAN`) and names `off-deploy up` (EC-11).
+- **Without `secrets/.release.json`** (a folder from before this feature) the release is read from the stack's containers; the first `up` or `upgrade` writes the file.
+- **A step that fails in an upgrade keeps its container** (`<STACK_NAME>-<step>`), so that the log command in the error works (AC-12); the next attempt removes it.
+- **An interrupted terminal does not stop the other release:** its container finishes the upgrade or the rollback by itself.
+- **The stack test** uses two images made from the built one that differ only in their version, because there is no release yet. The first release after this one can be tested against the real predecessor.

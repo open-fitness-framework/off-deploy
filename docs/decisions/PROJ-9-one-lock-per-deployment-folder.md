@@ -22,4 +22,4 @@ Account commands already lock `secrets/.lock` while they rewrite files. The `pac
 
 ## Check
 - `git grep -nE 'tryLock|FileLock|\.lock\(\)' -- off-deploy-cli/src/main` finds file locks only in `FolderAccess.java`.
-- `git grep -n 'boolean locks()' -- off-deploy-cli/src/main` finds `StackCommand` (no lock), `UpCommand`, `PackChangeCommand` and `PackListCommand`.
+- `git grep -n 'boolean locks()' -- off-deploy-cli/src/main` finds `StackCommand` (no lock), `UpCommand`, `PackChangeCommand`, `PackListCommand`, `BackupCommand` and `RestoreCommand`; `ReleaseCommand` (PROJ-11) takes the lock itself, because it frees it before it starts the other release.

@@ -21,4 +21,4 @@ A restore replaces files in volumes, databases and the folder. If it is interrup
 - There is no way back to the data from before an interrupted restore; only another restore ends the state.
 
 ## Check
-- `git grep -n 'RestoreMarker' -- off-deploy-cli/src/main` finds the check in `BackupRegistration` and `BackupManager`, and writing and deleting only in `BackupManager`.
+- `git grep -nE 'RestoreMarker\.(write|delete)' -- off-deploy-cli/src/main` finds writing and deleting only in `BackupManager`; `git grep -n 'RestoreMarker\.finding' -- off-deploy-cli/src/main` finds the check in `BackupRegistration`, `BackupManager` and, since PROJ-11, `UpgradeCommand` and `RollbackCommand`.

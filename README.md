@@ -13,7 +13,7 @@ The stack comes with:
 - **a minimal token tool:** it signs the short-lived tokens the services require for writes and job submission, without user management;
 - **TLS:** automatic certificates for real domains, and a local mode for trying it out;
 - **check packs:** one command installs a check pack, such as INSPIRE TN, into the OFE, the OFC and the OVA ([check packs](docs/check-packs.md), also for pack authors);
-- **operations:** backups with restic, restore and upgrade commands.
+- **operations:** backups with restic, restore, upgrade and rollback commands.
 
 A concrete deployment is not a fork. It is a small folder of its own that names an `off-deploy` release and holds its settings, its check-pack list and its secrets.
 

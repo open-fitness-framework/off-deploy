@@ -13,5 +13,6 @@ The Compose files of the stack. The CLI copies them into a temporary folder of i
 - `compose.backup.yml`: added when `BACKUP_TARGET` is set: the service `backup` (daily backups with restic) and its volume `backup-state`.
 - `compose.backup-folder.yml`: added when the target is a folder on the host: its mount.
 - `compose.restore.yml`: added only for the steps of `off-deploy restore`: the data volumes and the folder writable for them.
+- `compose.database.yml`: added only while `off-deploy upgrade` backs up a stopped stack: PostgreSQL from the image of the release the stack last ran with.
 
 `scripts/check-bundle` renders them with every variable the CLI sets (check `compose-bundle`).
