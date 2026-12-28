@@ -1,6 +1,7 @@
 # PROJ-19: Publishing Releases and Dependency Updates
 
 **Status:** Planned
+**Type:** Platform
 **Created:** 2026-12-28
 **Revised:** 2026-12-28 (AC-5, AC-8 and the dependencies fit PROJ-10 to PROJ-13; AC-22 and EC-5: upgrades from the published release)
 
