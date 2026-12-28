@@ -27,6 +27,7 @@ import picocli.CommandLine.Command;
       BackupServiceCommand.class,
       TokenCommand.class,
       ClientCommand.class,
+      VersionCommand.class,
       WrapperCommand.class
     })
 final class OffDeployCommand implements Runnable {

@@ -211,6 +211,27 @@ class MainTest {
     assertThat(out.toString()).contains("off-deploy ");
   }
 
+  // PROJ-19, AC-2
+
+  @Test
+  void versionNamesTheReleaseAndTheCommitOfTheImage() {
+    int code =
+        Main.run(
+            context(Map.of("APP_VERSION", "1.2.3", "GIT_COMMIT", "0123abc"), server -> {}),
+            "version");
+
+    assertThat(code).isZero();
+    assertThat(out.toString())
+        .isEqualTo("off-deploy 1.2.3 (commit 0123abc)" + System.lineSeparator());
+    assertThat(err.toString()).isEmpty();
+  }
+
+  @Test
+  void versionOutsideTheImageSaysThatTheCommitIsUnknown() {
+    assertThat(run("version")).isZero();
+    assertThat(out.toString()).matches("off-deploy \\S+ \\(commit unknown\\)\\R");
+  }
+
   @Test
   void serveRefusesAHealthTokenVariableAndNamesIt() {
     int code =
