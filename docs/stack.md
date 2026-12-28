@@ -63,7 +63,7 @@ Dockerfile                      the release image (PROJ-2)
 - **Host requirements stay Docker only.** The wrapper script does nothing but start the image; everything else happens in the container.
 - **Images are pinned by tag and digest** in the bundle; the release notes list each service's version.
 - Clock and randomness are injected, so that tests are deterministic.
-- No test reads `docs/` or `features/`.
+- No test reads `docs/` or `features/`, except `docs/guide` and `docs/check-packs.md` (PROJ-13).
 
 ## Shared libraries
 

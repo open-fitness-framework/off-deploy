@@ -25,5 +25,5 @@ This project runs through the **Software Factory**. off-deploy runs the OFF refe
 - Deployments are folders, not forks: anything an operator changes is a setting, `accounts.yaml`, the pack list or a Compose override; commands never write into the release.
 - The services are configured only through their documented settings; a missing setting becomes an issue in the service's repo.
 - The token contract is fixed; the token server issues exactly the claims the services check.
-- Secrets are files, generated once, never overwritten, never in environment variables, logs or output. No test reads `docs/` or `features/`.
+- Secrets are files, generated once, never overwritten, never in environment variables, logs or output. No test reads `docs/` or `features/`, except `docs/guide` and `docs/check-packs.md` (PROJ-13).
 - Commits: `type(PROJ-X): description`, in English.
