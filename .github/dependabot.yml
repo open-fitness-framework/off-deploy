@@ -1,0 +1,72 @@
+# Weekly dependency updates as pull requests (PROJ-19). The CI, with the whole stack test, runs on every
+# one; nothing is merged automatically. One pull request per kind, but one per service (OFE, OFC, OVA),
+# so that a failing stack test names the service.
+# Updated by hand: the tools the Dockerfile pins by checksum (docs/operations.md, section 8).
+version: 2
+updates:
+  - package-ecosystem: maven
+    # The parent POM declares the versions of all modules' libraries and plugins.
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Only pinned to converge transitive versions of the Jetty that Javalin brings; moves with Javalin.
+      - dependency-name: "jakarta.annotation:jakarta.annotation-api"
+        update-types: ["version-update:semver-major"]
+    groups:
+      maven:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Written and overwritten by the organisation's bot; updates belong into its central template.
+    exclude-paths:
+      - .github/workflows/tf-*.yml
+    ignore:
+      # The factory raises it with a pull request of its own, together with the schema URLs in .factory/.
+      - dependency-name: "thorsten-reitz/factory-pipelines*"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Another Java release is a deliberate change of the Dockerfile and docs/stack.md.
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: docker-compose
+    # The bundle's Compose files and those of the test environment in CI.
+    directories:
+      - /off-deploy-cli/src/main/resources/bundle
+      - /deploy
+    schedule:
+      interval: weekly
+    ignore:
+      # A new major version needs a migration of the operators' data.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-compose:
+        patterns: ["*"]
+        exclude-patterns: ["open-fitness-framework/*"]
+    commit-message:
+      prefix: build
+      include: scope

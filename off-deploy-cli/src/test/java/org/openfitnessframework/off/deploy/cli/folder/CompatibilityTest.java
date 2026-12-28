@@ -79,12 +79,7 @@ class CompatibilityTest {
   @Test
   void theFolderOfThePreviousReleasePassesCheck() throws Exception {
     Path dir = Files.createDirectory(temp.resolve("previous"));
-    Map<String, String> files =
-        Map.of(
-            "env", ".env",
-            "gitignore", ".gitignore",
-            "accounts.yaml", "accounts.yaml",
-            "packs.yaml", "packs.yaml");
+    Map<String, String> files = ReleaseFolder.FILES;
     copy(files, dir);
     // the secrets are made now: test data never holds any
     Report secrets =
@@ -96,6 +91,26 @@ class CompatibilityTest {
 
     assertThat(lines(report)).noneMatch(line -> line.startsWith("ERROR"));
     assertThat(report.exitCode()).isZero();
+  }
+
+  // PROJ-19 AC-13
+
+  @Test
+  void aReleaseLeavesItsFolderWithoutSecrets() throws Exception {
+    Path target = temp.resolve("written");
+    ReleaseFolder.write("1.2.3", target);
+
+    try (var files = Files.list(target)) {
+      assertThat(files.map(file -> file.getFileName().toString()))
+          .containsExactlyInAnyOrder("env", "gitignore", "accounts.yaml", "packs.yaml");
+    }
+    assertThat(Files.readString(target.resolve("env")))
+        .contains("OFF_DEPLOY_IMAGE=" + FakeDocker.REPOSITORY + ":1.2.3@" + FakeDocker.DIGEST);
+    // the format is today's: written again, only the release differs
+    Path again = temp.resolve("again");
+    ReleaseFolder.write("1.2.4", again);
+    assertThat(Files.readString(again.resolve("env")).replace(":1.2.4@", ":1.2.3@"))
+        .isEqualTo(Files.readString(target.resolve("env")));
   }
 
   private static void copy(Map<String, String> files, Path dir) throws IOException {

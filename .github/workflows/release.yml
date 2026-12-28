@@ -1,0 +1,134 @@
+# .github/workflows/release.yml: releases of off-deploy (PROJ-19) on the release component of
+# factory-pipelines (java-release/README.md there). Configuration: .factory/release.json.
+#
+#   build     mode and tag, checks on Java 21 and 25, the image built once, tested with the whole
+#             stack (scripts/release/test-image, which sets OFF_DEPLOY_E2E_RELEASE_RUN=true) and scanned
+#   scan      the images the bundle pins; critical vulnerabilities are listed and stop nothing, a scan
+#             that could not run stops the run
+#   publish   waits for the approval in the environment "release", then publishes exactly the tested
+#             image, the GitHub release with the host wrapper and the pull request to the next -SNAPSHOT
+#   findings  adds the result of the scan to the notes of the GitHub release
+#
+# - Tag vX.Y.Z on a commit of main: a release.
+# - Tag vX.Y.Z-rc.N: a rehearsal; the image goes to ghcr.io/open-fitness-framework/off-deploy-rehearsal,
+#   the GitHub release is a pre-release.
+# - Manual run and pull requests that change the release setup: a dry run; it publishes nothing.
+#
+# The two stages of the component are called one by one because of the scan between them. Both name the
+# same factory-pipelines version (the publish stage checks it), which scripts/release/prepare.py uses
+# too. Bump it together with delivery.yml and the schema URLs in .factory/.
+# The secrets are passed by name: "secrets: inherit" passes nothing to a workflow of another owner.
+# Runbook: docs/operations.md, section 10.
+name: release
+
+on:
+  push:
+    # Every tag starts the run, so that a wrong form (v1.2, 1.2.3) fails visibly in the first job,
+    # before anything is built
+    tags:
+      - "**"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Dry run (a release starts only from a tag vX.Y.Z on main)
+        type: boolean
+        default: true
+      version:
+        description: "Version of the dry run, e.g. 0.3.0 (default: the POM version without -SNAPSHOT)"
+        type: string
+        required: false
+  # Not the Dockerfile and the POMs: the normal CI runs the stack test on those (AC-12)
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .factory/release.json
+      - scripts/release/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a pull request replaces its dry run; releases and manual runs always finish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release-build.yml@v0.5.0
+    permissions:
+      contents: read
+      # identifies the factory-pipelines version from the OIDC token
+      id-token: write
+      # protection rules of the environment "release" and the tag ruleset
+      actions: read
+      # is the image tag already published?
+      packages: read
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry-run) || '' }}
+      version: ${{ inputs.version }}
+
+  scan:
+    name: Scan of the pinned images
+    # After the build stage: a wrong tag stops everything there
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The scanner in the version the release component uses for the off-deploy image
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+      - name: Scan every image the bundle pins
+        run: |
+          python3 scripts/release/scan.py --out "$RUNNER_TEMP/findings"
+          cat "$RUNNER_TEMP/findings/findings.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.build.outputs.version }}-findings
+          path: ${{ runner.temp }}/findings/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    # Releases and rehearsals only, and only after the scan: its list is there before the approval
+    needs: [build, scan]
+    if: ${{ needs.build.outputs.mode != 'dry-run' }}
+    # The same factory-pipelines version as the build stage
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release-publish.yml@v0.5.0
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+      pull-requests: write
+    with:
+      build: ${{ needs.build.outputs.result }}
+    secrets:
+      # The organisation's GitHub App, so that the checks of the next-snapshot pull request start
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+  findings:
+    name: Findings in the release notes
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # edits the notes of the GitHub release
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.build.outputs.version }}-findings
+          path: ${{ runner.temp }}/findings
+      - name: Add the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 scripts/release/add_findings.py "v$VERSION" "$RUNNER_TEMP/findings/findings.md"

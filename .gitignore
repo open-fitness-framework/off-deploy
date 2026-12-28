@@ -12,3 +12,5 @@ target/
 .settings/
 # Deployment folders and their secrets never belong in this repository
 secrets/
+# Python
+__pycache__/
