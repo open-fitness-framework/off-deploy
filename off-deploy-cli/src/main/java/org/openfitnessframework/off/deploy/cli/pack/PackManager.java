@@ -890,23 +890,24 @@ public final class PackManager {
    * Whether this release can use the packs {@code packs.yaml} lists; downloads missing files first.
    * Changes neither the stack nor {@code packs.yaml}.
    *
-   * @return the error, or null
+   * @return the errors, one per pack this release cannot use
    */
-  public @Nullable Finding prepare() {
+  public List<Finding> prepare() {
+    List<Finding> refused = new ArrayList<>();
     try {
       PacksFile current = PacksFile.read(file);
       for (Stored stored : materialize(current).installed()) {
         Finding tooNew = PackRegistration.needsNewerOfe(stored, 2);
         if (tooNew != null) {
-          return tooNew;
+          refused.add(tooNew);
         }
       }
-      return null;
     } catch (PacksFile.InvalidException e) {
-      return PackRegistration.invalid(e).get(0);
+      refused.addAll(PackRegistration.invalid(e));
     } catch (PackException e) {
-      return e.finding();
+      refused.add(e.finding());
     }
+    return refused;
   }
 
   /** Notes that {@code up} starts the services with packs.yaml, whatever was interrupted before. */

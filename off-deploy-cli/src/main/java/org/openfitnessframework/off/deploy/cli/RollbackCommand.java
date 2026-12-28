@@ -188,13 +188,11 @@ final class RollbackCommand extends ReleaseCommand {
       say("The release " + upgrade.from().name() + " refuses the folder; nothing was changed.");
       return refused;
     }
-    Finding problem = packs(stack, environment).prepare();
-    if (problem == null) {
-      problem = stack.prepare();
+    int unprepared = prepare(stack, environment);
+    if (unprepared != 0) {
+      return unprepared;
     }
-    if (problem != null) {
-      return fail(problem);
-    }
+    Finding problem;
     try {
       problem = backups.prepareRestore(backup);
       if (problem == null) {
