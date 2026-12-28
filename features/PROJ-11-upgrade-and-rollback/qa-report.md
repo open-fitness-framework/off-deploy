@@ -6,7 +6,7 @@
 ## Result
 **Production-ready:** Yes, provided the stack test `BackupIT` is green in CI
 - Acceptance criteria: 19 of 22 passed here; AC-7, AC-8 and AC-15 need a real stack and are only proven by `BackupIT` in CI
-- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (one Low found and fixed)
+- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (two Low found and fixed)
 
 **How it was tested:** this environment has no Docker daemon. The commands ran in full, including the handover from one release to the other, against a simulated Docker (`UpgradeCommandsTest`), which records every Docker call and the release `.env` named at that moment. The folder rules ran on a folder written by `main` before this feature (`CompatibilityTest`). Refusals that need no Docker were also tried by hand with the built JAR.
 
@@ -44,7 +44,7 @@ AC-20 and AC-21 were tested with settings registered in the test, because no set
 - ✅ EC-5: both commands take the lock of PROJ-9, which waits; checked by reading the code
 - ✅ EC-6: `RESTORE_INCOMPLETE`
 - ✅ EC-7: `up`, `upgrade` and others refuse with `ROLLBACK_INCOMPLETE`; running `rollback --yes` again finishes
-- ✅ EC-8: a missing previous image is pulled by its digest first; exit 4 if that fails
+- ✅ EC-8: a missing previous image is pulled by its digest first; exit 4 if that fails, both when the registry is unreachable (`REGISTRY_UNREACHABLE`) and when it no longer has the image (`IMAGE_NOT_FOUND`, names the image with its digest)
 - ✅ EC-9: `up` refuses and names `rollback`
 - ✅ EC-10: "commit it" is printed in a git repository; git is never run
 - ✅ EC-11: the first `up` is no upgrade
@@ -56,6 +56,7 @@ AC-20 and AC-21 were tested with settings registered in the test, because no set
 
 ## Bugs
 - **B-1 (Low, fixed):** with an unusable check pack and an image that could not be pulled, only the first was reported (AC-11) · now both are, with a test
+- **B-2 (Low, fixed):** found by the acceptance (F-1): when the registry no longer had the previous release's image, `rollback` exited 2 with the advice for a mistyped version (EC-8) · now exit 4 with `IMAGE_NOT_FOUND`, with a test; `upgrade` still exits 2 with `RELEASE_NOT_FOUND` (AC-5)
 
 ## Security
 - No open findings.

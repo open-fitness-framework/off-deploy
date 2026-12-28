@@ -32,7 +32,7 @@ import picocli.CommandLine.Option;
           + " backup and starts the stack. Objects of an S3 store of the OFC stay.",
       "Exit codes: 0 ready, 1 the restore or the start failed, 2 --yes is missing, there is no"
           + " backup to go back to or the previous release refuses the folder, 4 Docker, a registry"
-          + " or the backup's target unreachable."
+          + " or the backup's target unreachable, or the previous release's image is gone."
     })
 final class RollbackCommand extends ReleaseCommand {
 
@@ -51,6 +51,19 @@ final class RollbackCommand extends ReleaseCommand {
   @Override
   List<String> arguments() {
     return List.of("rollback", "--yes");
+  }
+
+  /** Nobody typed this release: its image is gone, so a dependency is missing (EC-8). */
+  @Override
+  Finding notFound(ImageReference release) {
+    return Finding.unreachable(
+        "IMAGE_NOT_FOUND",
+        "the image of the previous release, "
+            + release
+            + ", is neither on this host nor in its registry. Nothing was changed. Make exactly"
+            + " this image available in the registry again, then run "
+            + command()
+            + " again");
   }
 
   @Override
