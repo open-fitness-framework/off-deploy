@@ -28,7 +28,8 @@ public final class PackTestMain {
    */
   public static void main(String[] args) throws IOException {
     String[] command = java.util.Arrays.copyOfRange(args, 1, args.length);
-    if (command.length == 0 || !(command[0].equals("pack") || command[0].equals("up"))) {
+    if (command.length == 0
+        || !java.util.List.of("pack", "up", "upgrade", "rollback").contains(command[0])) {
       Main.main(command);
       return;
     }

@@ -364,11 +364,7 @@ public final class Stack {
     // Compose waits here for the services others depend on, without an end while one restarts
     boolean limited = !change.isEmpty() || failures != null;
     ProcessRunner.Result started =
-        run(
-            limited ? atLeastAMinute(timeout) : LONG,
-            "up",
-            "--detach",
-            "--remove-orphans");
+        run(limited ? atLeastAMinute(timeout) : LONG, "up", "--detach", "--remove-orphans");
     if (started.exitCode() != 0 && !(started.exitCode() == -1 && limited)) {
       err.println(lastLines(started.err() + "\n" + started.out(), LOG_LINES));
       return fail(

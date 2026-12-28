@@ -41,11 +41,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The quick start from an empty folder to a fitness decision (PROJ-12), then backup and restore of
- * that stack (PROJ-10), run with the host wrapper like an operator does: into the same stack, onto
- * a new host, where the decisions are repeated, with a folder and with an S3 store over TLS as
- * targets, and with 10,000 files. The release comes from {@link CheckPacks#image}, so that packs
- * are installed from the test's stand-in for GitHub. Needs the same environment as {@link StackIT};
- * skipped without {@code IMAGE}.
+ * that stack (PROJ-10) and its upgrade and rollback between two releases (PROJ-11), run with the
+ * host wrapper like an operator does: into the same stack, onto a new host, where the decisions are
+ * repeated, with a folder and with an S3 store over TLS as targets, and with 10,000 files. The
+ * release comes from {@link CheckPacks#image}, so that packs are installed from the test's stand-in
+ * for GitHub. Needs the same environment as {@link StackIT}; skipped without {@code IMAGE}.
  *
  * <p>The tests run in order on one stack; each builds on the state the one before left.
  */
@@ -54,7 +54,10 @@ class BackupIT {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String STACK = "offbackup";
-  private static final String RELEASE = "localhost:5000/off-deploy:e2e-backup";
+  private static final String REPOSITORY = "localhost:5000/off-deploy";
+  private static final String RELEASE = REPOSITORY + ":e2e-backup";
+  private static final String OLDER = "0.0.1";
+  private static final String NEWER = "0.0.2";
   private static final int HTTP = 28080;
   private static final int HTTPS = 28443;
   private static final String OFC = "https://ofc.localhost:" + HTTPS;
@@ -575,8 +578,23 @@ class BackupIT {
     assertThat(pushed.code()).as(pushed.toString()).isZero();
     CheckPacks.Released packs = CheckPacks.packs(CheckPacks.download());
     profile = packs.profile();
+    String withPacks = CheckPacks.image(BackupIT::dockerOk, WORK, RELEASE, packs).split("@", 2)[0];
     // only the tag, as an operator names a release; setup pins its digest
-    release = CheckPacks.image(BackupIT::dockerOk, WORK, RELEASE, packs).split("@", 2)[0];
+    release = releaseOf(withPacks, OLDER);
+    releaseOf(withPacks, NEWER);
+  }
+
+  /** Until there are two releases, both are this build with another version (PROJ-11, AC-8). */
+  private static String releaseOf(String build, String version) throws Exception {
+    String reference = REPOSITORY + ":" + version;
+    String container = dockerOk("create", build);
+    try {
+      dockerOk("commit", "--change", "ENV APP_VERSION=" + version, container, reference);
+    } finally {
+      docker("rm", container);
+    }
+    dockerOk("push", reference);
+    return reference;
   }
 
   @AfterAll
@@ -945,6 +963,142 @@ class BackupIT {
     assertThat(DECISIONS).hasSize(2);
   }
 
+  // PROJ-11 AC-1, AC-6 to AC-8, AC-14 to AC-16
+
+  /** The files of the folder that belong into git. */
+  private static Map<String, String> committed() throws IOException {
+    Map<String, String> files = new LinkedHashMap<>();
+    for (String name :
+        List.of(".env", "accounts.yaml", "packs.yaml", "compose.override.yml", "ofe-issuer.yaml")) {
+      files.put(name, Files.readString(folder.resolve(name)));
+    }
+    return files;
+  }
+
+  /** The version of the release a service of this repository's image runs. */
+  private static String running() throws Exception {
+    Matcher version =
+        Pattern.compile("(?m)^APP_VERSION=(.*)$")
+            .matcher(
+                dockerOk(
+                    "inspect",
+                    "--format",
+                    "{{range .Config.Env}}{{println .}}{{end}}",
+                    containerOf("token-server")));
+    assertThat(version.find()).isTrue();
+    return version.group(1);
+  }
+
+  /** Everything an upgrade and a rollback must leave as it was. */
+  private static void assertKept(Data data, Map<String, String> files, String tokenKeys)
+      throws Exception {
+    assertHolds(before);
+    assertHolds(data);
+    assertThat(JSON.readTree(curl("GET", AUTH + "/.well-known/jwks.json", null).body()))
+        .isEqualTo(JSON.readTree(tokenKeys));
+    // the override still applies: its own service runs
+    assertThat(containerOf("sample")).isNotEmpty();
+    // the check pack still works, with a client's earlier secret
+    assertThat(decide(QuickStart.VALID, token("evaluator", "ova"), "FIT", List.of()))
+        .isEqualTo(DECISIONS.get(QuickStart.VALID));
+    Map<String, String> now = committed();
+    now.replaceAll((name, text) -> text.replaceAll("(?m)^OFF_DEPLOY_IMAGE=.*$", ""));
+    Map<String, String> then = new LinkedHashMap<>(files);
+    then.replaceAll((name, text) -> text.replaceAll("(?m)^OFF_DEPLOY_IMAGE=.*$", ""));
+    assertThat(now).isEqualTo(then);
+  }
+
+  @Test
+  @Order(5)
+  void anUpgradeKeepsEverythingAndARollbackGoesBackToItsBackup() throws Exception {
+    assertThat(running()).isEqualTo(OLDER);
+    Data early = work("before-upgrade");
+    Map<String, String> files = committed();
+    String older = valueOf("OFF_DEPLOY_IMAGE");
+    String tokenKeys = curl("GET", AUTH + "/.well-known/jwks.json", null).body();
+    List<String> reports = storedReports();
+
+    // AC-7: how the stack answers while the upgrade runs, by the time each answer was there
+    AtomicBoolean stop = new AtomicBoolean();
+    CompletableFuture<Map<Long, Boolean>> asking =
+        CompletableFuture.supplyAsync(() -> {
+          Map<Long, Boolean> answers = new LinkedHashMap<>();
+          while (!stop.get()) {
+            boolean answered;
+            try {
+              answered = artifact(early.artifact()).status() == 200;
+            } catch (Exception | AssertionError e) {
+              answered = false;
+            }
+            answers.put(System.currentTimeMillis(), answered);
+          }
+          return answers;
+        });
+    Result upgrade;
+    try {
+      upgrade = ok("upgrade", NEWER);
+    } finally {
+      stop.set(true);
+    }
+    assertThat(upgrade.out())
+        .containsPattern("Current release +" + OLDER + " \\(OFE ")
+        .containsPattern("New release +" + NEWER + " \\(OFE ")
+        .contains("releases/tag/v" + NEWER, "Backup ", "The stack is ready.");
+    assertThat(valueOf("OFF_DEPLOY_IMAGE")).startsWith(REPOSITORY + ":" + NEWER + "@sha256:");
+    // .env changes right after the backup
+    long switched = Files.getLastModifiedTime(folder.resolve(".env")).toMillis();
+    List<Boolean> untilBackup =
+        asking.get().entrySet().stream()
+            .filter(answer -> answer.getKey() < switched)
+            .map(Map.Entry::getValue)
+            .toList();
+    assertThat(untilBackup).isNotEmpty().doesNotContain(false);
+    assertThat(running()).isEqualTo(NEWER);
+    assertKept(early, files, tokenKeys);
+    ok("check");
+    assertThat(ok("upgrade", NEWER).out()).contains("nothing was changed");
+
+    Data late = work("after-upgrade");
+    assertThat(refused(2, "CONFIRMATION_REQUIRED", "rollback").out())
+        .contains("Previous release " + OLDER, "will be lost");
+    assertHolds(late);
+
+    ok("rollback", "--yes");
+
+    assertThat(valueOf("OFF_DEPLOY_IMAGE")).isEqualTo(older);
+    assertThat(running()).isEqualTo(OLDER);
+    assertKept(early, files, tokenKeys);
+    assertGone(late);
+    assertThat(storedReports()).isEqualTo(reports);
+    refused(2, "ROLLBACK_NOT_POSSIBLE", "rollback", "--yes");
+
+    // AC-2, AC-3, EC-1, EC-2: the release is changed by hand while the stack is down
+    ok("down");
+    setEnv(
+        "OFF_DEPLOY_IMAGE",
+        dockerOk(
+                "inspect",
+                "--format",
+                "{{range .RepoDigests}}{{println .}}{{end}}",
+                REPOSITORY + ":" + NEWER)
+            .lines()
+            .filter(line -> line.startsWith(REPOSITORY + "@"))
+            .findFirst()
+            .orElseThrow()
+            .replace("@", ":" + NEWER + "@"));
+    assertThat(refused(2, "RELEASE_CHANGED", "up").err()).contains(OLDER, NEWER);
+    ok("upgrade");
+    assertThat(running()).isEqualTo(NEWER);
+    assertKept(early, files, tokenKeys);
+    assertThat(
+            JSON.readTree(ok("backup", "list", "--json").out())
+                .path("backups")
+                .get(0)
+                .path("release")
+                .asString())
+        .isEqualTo(OLDER);
+  }
+
   private static void awaitStore(Path certificate) throws Exception {
     String address = S3_HOST + ":" + S3_PORT;
     Result health = new Result(0, "", "");
@@ -976,7 +1130,7 @@ class BackupIT {
   // AC-22 (S3 over TLS), EC-6
 
   @Test
-  @Order(5)
+  @Order(6)
   void anS3StoreIsATargetToo() throws Exception {
     awaitFirstBackup();
     Path store = Files.createDirectories(WORK.resolve("store"));
@@ -1047,7 +1201,7 @@ class BackupIT {
   // AC-23
 
   @Test
-  @Order(6)
+  @Order(7)
   void tenThousandFilesAreBackedUpAndRestoredWithinTenMinutes() throws Exception {
     setEnv("BACKUP_TARGET", TARGET.toString());
     up();
