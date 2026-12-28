@@ -72,6 +72,10 @@
             <artifactId>maven-failsafe-plugin</artifactId>
             <configuration>
               <failIfNoTests>true</failIfNoTests>
+              <systemPropertyVariables>
+                <!-- the upgrade test starts from the published release below it (PROJ-19) -->
+                <off-deploy.version>${project.version}</off-deploy.version>
+              </systemPropertyVariables>
             </configuration>
             <executions>
               <execution>
