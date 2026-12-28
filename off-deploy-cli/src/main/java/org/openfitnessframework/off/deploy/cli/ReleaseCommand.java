@@ -17,6 +17,7 @@ import org.openfitnessframework.off.deploy.cli.folder.FolderAccess;
 import org.openfitnessframework.off.deploy.cli.folder.ImageReference;
 import org.openfitnessframework.off.deploy.cli.folder.Report;
 import org.openfitnessframework.off.deploy.cli.folder.StackRelease;
+import org.openfitnessframework.off.deploy.cli.stack.Stack;
 import org.openfitnessframework.off.deploy.cli.stack.StackEnvironment;
 import picocli.CommandLine.Option;
 
@@ -240,8 +241,26 @@ abstract class ReleaseCommand extends StackCommand {
     return code;
   }
 
+  /**
+   * Fetches what this release needs, the files of check packs and all images, and reports every
+   * problem; returns the exit code. The running stack does not change.
+   */
+  int prepare(Stack stack, StackEnvironment environment) {
+    packs(stack, environment).prepare().forEach(this::add);
+    Finding images = stack.prepare();
+    if (images != null) {
+      add(images);
+    }
+    return report();
+  }
+
   /** Prints an error with this command instead of {@code up}; returns the exit code. */
   int fail(Finding finding) {
+    add(finding);
+    return report();
+  }
+
+  private void add(Finding finding) {
     findings.add(
         new Finding(
             finding.level(),
@@ -249,7 +268,6 @@ abstract class ReleaseCommand extends StackCommand {
             advice(finding.message()),
             finding.exitCode(),
             finding.strict()));
-    return report();
   }
 
   /** Replaces the command a shared message tells the operator to run again. */

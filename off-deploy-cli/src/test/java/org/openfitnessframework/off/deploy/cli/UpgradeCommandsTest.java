@@ -21,6 +21,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +32,8 @@ import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
 import org.openfitnessframework.off.deploy.cli.folder.Registry;
 import org.openfitnessframework.off.deploy.cli.folder.ReleaseRecord;
 import org.openfitnessframework.off.deploy.cli.folder.TestTools;
+import org.openfitnessframework.off.deploy.cli.pack.TestGitHub;
+import org.openfitnessframework.off.deploy.cli.pack.TestSigstore;
 import org.openfitnessframework.off.deploy.cli.stack.ServiceProbe;
 import org.openfitnessframework.off.deploy.cli.stack.StackTools;
 import tools.jackson.databind.JsonNode;
@@ -84,8 +87,14 @@ class UpgradeCommandsTest {
     return FakeDocker.REPOSITORY + ":" + version + "@" + digest(version);
   }
 
+  @AfterEach
+  void stop() {
+    github.close();
+  }
+
   @BeforeEach
   void aStackThatRuns() throws IOException {
+    github = new TestGitHub();
     for (String version : List.of("1.0.0", "1.1.0", "1.2.0", "0.9.0", "2.0.0")) {
       docker.digests.put(FakeDocker.REPOSITORY + ":" + version, digest(version));
     }
@@ -99,6 +108,8 @@ class UpgradeCommandsTest {
   }
 
   private String in = "";
+  private static final TestSigstore SIGSTORE = new TestSigstore();
+  private TestGitHub github;
 
   private Path folder() {
     return temp.resolve("stack");
@@ -175,7 +186,8 @@ class UpgradeCommandsTest {
             },
             TestTools.of(Registry.load(), docker, owners, () -> OptionalInt.of(1)),
             clock,
-            stack);
+            stack,
+            github.tools(SIGSTORE));
     try {
       return Main.run(context, args);
     } finally {
@@ -487,6 +499,16 @@ class UpgradeCommandsTest {
     failing.put("pull --quiet", failure("Error: denied"));
     refused(4, "REGISTRY_UNREACHABLE", "upgrade", "1.1.0");
     assertThat(err.toString()).contains("run off-deploy upgrade again");
+    // a pack without its files whose release is gone, and an image: both are named
+    Files.writeString(
+        folder().resolve("packs.yaml"),
+        packs.replace(
+            "packs: []",
+            "packs:\n- name: open-fitness-framework/example\n  version: 1.0.0\n  sha256sums: "
+                + "0".repeat(64)));
+    refused(4, "REGISTRY_UNREACHABLE", "upgrade", "1.1.0");
+    assertThat(err.toString()).contains("ERROR PACK_", "example");
+    Files.writeString(folder().resolve("packs.yaml"), packs);
     failing.put("pull --quiet", failure("Error:\nwrite x: no space left on device"));
     refused(4, "DISK_FULL", "upgrade", "1.1.0");
     failing.clear();

@@ -204,14 +204,10 @@ final class UpgradeCommand extends ReleaseCommand {
       say("Nothing was changed; the stack stays on the release " + current.name() + ".");
       return refused;
     }
-    Finding obstacle = packs(stack, environment).prepare();
-    if (obstacle == null) {
-      obstacle = stack.prepare();
-    }
-    if (obstacle != null) {
-      fail(obstacle);
+    int unprepared = prepare(stack, environment);
+    if (unprepared != 0) {
       say("Nothing was changed; the stack stays on the release " + current.name() + ".");
-      return obstacle.exitCode();
+      return unprepared;
     }
 
     UpgradeBackup made = begun == null ? null : begun.backup();
