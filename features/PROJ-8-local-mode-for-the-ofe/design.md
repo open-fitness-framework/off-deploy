@@ -69,3 +69,11 @@ At the load from the spec (one job at a time, a CSV file of at most 1 MB in the 
 - **Decision:** the CA file is a line in `compose.local.yml` | **Simpler alternative:** one line in `compose.yml` with an empty value in domain mode | **Why not enough:** AC-2 says it is not set at all in domain mode (2026-12-28)
 - **Decision:** the stack test runs its own data server with a certificate made at test time | **Simpler alternative:** a public file on the internet, or the CSV file stored in the stack's OFC | **Why not enough:** a public file makes CI depend on another site; the OFC stores OFF artifacts, not job data, and the test would show an unusual path instead of an ordinary data server (2026-12-28)
 - **Decision:** the data server comes in with a second `up`, after `status` was checked | **Simpler alternative:** the override from the first `up` on | **Why not enough:** then the stack as shipped would never be tested in local mode (2026-12-28)
+
+## Implementation
+
+- **Built as planned:** the OFE image 0.4.0 in `compose.yml`, `OFE_GATEWAY_CA_FILE` in `compose.local.yml`, the line about local reports in `up`, four checks of the generated configuration in `scripts/check-bundle`, the job in `StackIT` with the test's data server (`SampleServer`).
+- **The bundle check asks for "0.4.0 or later, pinned by its digest"** instead of repeating the digest, so that later image updates do not have to be entered twice (PROJ-19).
+- **The stack test also covers EC-1:** between `down` and `up` it removes `caddy-data`; the OFE must then trust the new internal CA, and its published issuer keys stay the same.
+- **An order for a private address on another port than 443** is refused by the OFE at once (`422`), not only when the job runs; on port 443 the job fails with `DOWNLOAD_BLOCKED`. Both are the OFE's own rules.
+- **Not run here:** `StackIT` needs Docker and runs in CI. The same path up to the signed report was tried without containers, see [qa-report.md](qa-report.md).
