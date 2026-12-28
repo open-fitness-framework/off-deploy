@@ -87,13 +87,23 @@ final class FakePrograms implements Programs {
     calls.add(command);
     environments.add(new HashMap<>(environment));
     Answer answer = override.apply(String.join(" ", command));
+    if (answer != null && answer.exitCode() == 3) {
+      // a snapshot without some files: a real process, so that the real Programs hands on its
+      // output
+      return Programs.system()
+          .run(
+              List.of("sh", "-c", "printf '%s\\n' \"$ERRORS\" >&2; printf %s \"$OUT\"; exit 3"),
+              Map.of("ERRORS", String.join("\n", answer.errors()), "OUT", backup(command)),
+              timeout,
+              errors);
+    }
     if (answer != null) {
       for (String line : answer.errors()) {
         if (errors.test(line)) {
           return new Result(NOT_RUN, "");
         }
       }
-      if (answer.exitCode() != 0 && answer.exitCode() != 3) {
+      if (answer.exitCode() != 0) {
         return new Result(answer.exitCode(), "");
       }
     }
@@ -113,7 +123,7 @@ final class FakePrograms implements Programs {
         }
         yield new Result(0, "");
       }
-      case "backup" -> new Result(answer == null ? 0 : answer.exitCode(), backup(command));
+      case "backup" -> new Result(0, backup(command));
       case "snapshots" -> new Result(0, snapshots(options(command, "--host").get(0)));
       case "forget" -> {
         stored.removeIf(s -> command.contains(s.id));
