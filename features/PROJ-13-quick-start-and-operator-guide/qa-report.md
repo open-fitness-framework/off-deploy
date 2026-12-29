@@ -42,6 +42,7 @@ There is no Docker daemon in this environment. Steps 5 to 10 of the README ran a
 - **B-1 (Low), fixed:** when the first job used up the two minutes, the second job was shown in the state of its submission (`queued`). Each job's state is now fetched at least once.
 - **B-2 (Low), fixed:** the token example for a CI pipeline put the client secret on the command line. It now reads it from a file; the new command was run against the token server.
 - **B-3 (Medium), fixed:** found by the acceptance (F-1): page 9 called a program `ova` that the evaluator's image does not have, so a client id was not erased there. The command now calls the JAR in the image.
+- **B-4 (High), fixed:** found by the stack test in CI: a client added while the stack runs got `401` until the token server restarted, and the next `up` failed after 5 minutes. The container has `accounts.yaml` mounted as a single file and did not see the renamed one. The CLI now writes into the existing file; a test with a second link to the same file failed before the fix and passes now. The three other failures of that run followed from this one. In a real container the fix is proven only by the stack test in CI.
 
 ## Security
 - No open findings. The secret scan before each commit is clean.
@@ -52,7 +53,7 @@ There is no Docker daemon in this environment. Steps 5 to 10 of the README ran a
 - The two walks by hand of the spec's prerequisites are for the human, before the release 0.1.0.
 
 ## Automated Tests
-- `./mvnw -B spotless:check verify`: green (130 token server, 312 CLI, 21 stack test helpers) · Release scripts: 19, green · Stack test: CI only
+- `./mvnw -B spotless:check verify`: green (130 token server, 313 CLI, 21 stack test helpers) · Release scripts: 19, green · Stack test: CI only
 
 ## Screenshots
 None: no visual change.

@@ -220,7 +220,8 @@ class ClientCommandsTest {
     assertThat(run("check")).as(err::toString).isZero();
   }
 
-  // PROJ-4 AC-8 in the stack: the running token server has accounts.yaml mounted as a single file, so
+  // PROJ-4 AC-8 in the stack: the running token server has accounts.yaml mounted as a single file,
+  // so
   // it sees a change only if the file itself stays
 
   @Test

@@ -80,6 +80,7 @@ At the load from the spec:
 - **Decision:** a curl settings file | **Simpler alternative:** options in every command | **Why not enough:** certificate, port and address in each of about ten calls hide what the call does (2026-12-29)
 - **Decision:** error codes are read from the source text | **Simpler alternative:** a register of codes in the CLI | **Why not enough:** it would change every place that reports a finding, for documentation only (2026-12-29)
 - **Decision:** the backup test's stack runs the README | **Simpler alternative:** the first stack test's stack | **Why not enough:** that one has no check pack from an attested release and shares its folder with other tests (2026-12-29)
+- **Decision:** the CLI writes `accounts.yaml` into the existing file | **Simpler alternative:** keep the rename and restart the token server | **Why not enough:** a change has to apply without a restart (PROJ-4, AC-8) (2026-12-29) → record docs/decisions/PROJ-13-accounts-are-written-into-the-existing-file.md
 
 ## Implementation
 
@@ -92,3 +93,4 @@ What the build added or decided on the way:
 - **One deadline for both reports.** Each job's state is fetched at least once, also when the first job used up the time, so the output never shows an outdated state.
 - **`docs/stack.md`** has the rule for the documentation check, so later features add their settings and commands to the guide in the same pull request.
 - **CI:** `.factory/setup.json` lists the README, the guide and `docs/check-packs.md` as code (AC-14). `examples/` counts as code already. No workflow changed.
+- **A fix in the product.** The stack test's first run of the README showed that a client added to a running stack got `401`: the token server's container kept the old `accounts.yaml`. The CLI now writes into the existing file, and page 3 says when an edit by hand needs a restart of the token server.

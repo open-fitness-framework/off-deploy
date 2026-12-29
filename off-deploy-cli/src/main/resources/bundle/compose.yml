@@ -389,6 +389,8 @@ services:
       OFF_DEPLOY_CA_FILE: ${OFF_DEPLOY_CA_FILE:-}
       OFF_DEPLOY_METRICS_ENABLED: "false"
     volumes:
+      # A single file: the CLI writes into it, because a file renamed into its place would stay
+      # invisible here until the container restarts
       - ./accounts.yaml:/deployment/accounts.yaml:ro
       - ./secrets:/deployment/secrets:ro
       - caddy-ca:/run/caddy-ca:ro
