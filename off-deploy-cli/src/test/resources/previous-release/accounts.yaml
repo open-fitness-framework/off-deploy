@@ -1,5 +1,6 @@
 # Accounts of the token server: who may get tokens for which service.
-# Add accounts with off-deploy client add; see the operator guide.
+# Add accounts with off-deploy client add. How:
+# https://github.com/open-fitness-framework/off-deploy/blob/v0.1.0/docs/guide/clients-and-tokens.md
 accounts:
   - id: "ofe"
     roles: ["ofc:publish"]
