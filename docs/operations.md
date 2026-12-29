@@ -202,14 +202,14 @@ In CI only the release workflow uses secrets (PROJ-19): `RELEASE_APP_CLIENT_ID` 
 
 ## 10. Runbooks
 
-- **Delivery:** the image `ghcr.io/open-fitness-framework/off-deploy` (CLI, token server, Compose bundle with pinned service images), published by the release workflow (below); none yet before the first release.
+- **Delivery:** the image `ghcr.io/open-fitness-framework/off-deploy` (CLI, token server, Compose bundle with pinned service images), published by the release workflow (below); the first release is 0.1.0 (2026-12-29).
 - **Release** (PROJ-19): `.github/workflows/release.yml` on the release component of factory-pipelines; the general flow is in the [component's guide](https://github.com/thorsten-reitz/factory-pipelines/blob/v0.5.0/java-release/README.md). Special here: the whole stack test runs with exactly the image that is published, and the images the bundle pins are scanned.
   1. **Prerequisites**, once, before the first rehearsal or release: section 11.
   2. **Prepare:** on a branch from the current `main`, run `scripts/release/prepare.py X.Y.Z` (needs git, a JDK and access to GitHub). It sets the version in the POMs and `README.md`, dates the changelog section, adds "Service versions" and "Manual steps", and writes the release's deployment folder as test data for the next release. If something is wrong it says so and changes no file. Read the section, commit (`chore(PROJ-19): release X.Y.Z`), open a pull request and merge it.
   3. **Rehearse** (optional): `git tag vX.Y.Z-rc.1 <commit>` and push the tag. The same run publishes to `off-deploy-rehearsal` and marks the GitHub release as a pre-release; it also needs the approval.
   4. **Tag:** `git tag vX.Y.Z <merge commit>` and push the tag. A wrong form, a commit that is not on `main` or a released version stops the run before anything is built.
   5. **Approve:** the run waits at the environment `release`. Look at the run's summary first: it lists the critical vulnerabilities per pinned image. They do not stop a release; you decide. Without the approval nothing is published.
-  6. **Afterwards:** check the GitHub release and merge the pull request with the next `-SNAPSHOT` version. After the very first release, make the GHCR package `off-deploy` public at once: until then `BackupIT` fails in every CI run, because it starts its upgrade from the published release.
+  6. **Afterwards:** check the GitHub release and merge the pull request with the next `-SNAPSHOT` version. The GHCR package `off-deploy` has to stay public: `BackupIT` starts its upgrade from the published release and would otherwise fail in every CI run.
 - **A release run failed** (PROJ-19): before the approval nothing is published. For an outage (registry, vulnerability database, GitHub) use "Re-run failed jobs". For an error in the code, fix it on `main`; the tag cannot be moved, so release the next patch version. After the approval, "Re-run failed jobs" finishes the release: what is already published is recognised and not pushed again. If only the job "Findings in the release notes" failed, run it again.
 - **A bad release was published** (PROJ-19): never move or delete a tag or an image. Release a fixed patch version and say so at the top of the bad release's notes, with a link to the fixed one.
 - **Patch release for an older line** (PROJ-19): the tagged commit has to be on `main`, so this works only as long as the fix can be released from there; `X.Y` then names the new patch, and higher lines stay as they are.
@@ -225,10 +225,10 @@ In CI only the release workflow uses secrets (PROJ-19): `RELEASE_APP_CLIENT_ID` 
 ## 11. One-time steps (human)
 
 - [x] GitHub Actions allowed in the repo, GHCR not blocked (for PROJ-2; confirmed in the spec's prerequisites)
-- [ ] Before the first rehearsal or release (PROJ-19): the GitHub environment `release` with the maintainer as required reviewer, limited to tags `v*`
-- [ ] Before the first rehearsal or release (PROJ-19): a repository ruleset for tags `v*` with "Restrict updates" and "Restrict deletions", without bypass
-- [ ] Before the first release (PROJ-19): the organisation's release app installed for off-deploy; its secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` come from the organisation. With it the checks of the next-version pull request start by themselves
-- [ ] Right after the first release (PROJ-19): the GHCR package `off-deploy` made public, so that operators and the upgrade test can pull without credentials
+- [x] Before the first rehearsal or release (PROJ-19): the GitHub environment `release` with the maintainer as required reviewer, limited to tags `v*`
+- [x] Before the first rehearsal or release (PROJ-19): a repository ruleset for tags `v*` with "Restrict updates" and "Restrict deletions", without bypass
+- [x] Before the first release (PROJ-19): the organisation's release app installed for off-deploy; its secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` come from the organisation. With it the checks of the next-version pull request start by themselves
+- [x] Right after the first release (PROJ-19): the GHCR package `off-deploy` made public, so that operators and the upgrade test can pull without credentials
 - [x] The operator guide (PROJ-13, `docs/guide`) covers state (section 3), health components (4), secret names (6) and resources (2) for every operator's deployment
 
 ## 12. Check by the factory

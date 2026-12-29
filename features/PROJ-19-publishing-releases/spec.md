@@ -14,10 +14,10 @@
 
 ## Prerequisites (human)
 Needed before the first rehearsal or release, not for building this feature (the dry run needs none of them):
-- [ ] GitHub environment `release` with the maintainer as required reviewer, limited to tags `v*`
-- [ ] A repository ruleset for tags `v*` with "Restrict updates" and "Restrict deletions", without bypass (separate from the `[tf]` rulesets)
-- [ ] The organisation's release app installed for off-deploy (its secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` already reach this repository)
-- [ ] After the first release: the GHCR package `off-deploy` made public
+- [x] GitHub environment `release` with the maintainer as required reviewer, limited to tags `v*`
+- [x] A repository ruleset for tags `v*` with "Restrict updates" and "Restrict deletions", without bypass (separate from the `[tf]` rulesets)
+- [x] The organisation's release app installed for off-deploy (its secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` already reach this repository)
+- [x] After the first release: the GHCR package `off-deploy` made public
 
 ## User Stories
 - As a maintainer I want a release to be one pull request, one tag and one approval so that releases are safe and repeatable.
