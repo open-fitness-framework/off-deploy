@@ -4,10 +4,10 @@
 
 # ==== Release ====
 
-# The off-deploy release this folder runs, with tag and digest; changed only by off-deploy upgrade.
+# The off-deploy release this folder runs, with tag and digest; changed only by off-deploy upgrade and off-deploy rollback.
 # Default: written by off-deploy setup --image.
 # Example: OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:1.0.0@sha256:<64 hex digits>
-OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+OFF_DEPLOY_IMAGE=ghcr.io/open-fitness-framework/off-deploy:0.1.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 # ==== Identity ====
 

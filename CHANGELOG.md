@@ -4,7 +4,7 @@ All notable changes to off-deploy, in the format of [Keep a Changelog](https://k
 
 Changes go under "Unreleased". `scripts/release/prepare.py` turns them into the release's section and adds the versions of the services. Steps an operator has to do by hand for the upgrade go under a heading "Manual steps" (third level) there.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-29
 
 ### Added
 
@@ -16,3 +16,17 @@ Changes go under "Unreleased". `scripts/release/prepare.py` turns them into the 
 - `off-deploy upgrade` and `off-deploy rollback`.
 - A quick start in the README from an empty server to the first fitness decisions, and an operator guide with one page per task (`docs/guide`).
 - `off-deploy version` shows the release and the commit it was built from.
+
+### Service versions
+
+| Service | This release |
+|---|---|
+| OFE (off-engine) | 0.4.0 |
+| OFC (off-catalogue) | 0.1.1 |
+| OVA (off-evaluator) | 0.1.0 |
+| Caddy | 2.11.9 |
+| PostgreSQL | 19.0 |
+
+### Manual steps
+
+None

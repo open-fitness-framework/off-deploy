@@ -4,7 +4,7 @@
 
   <groupId>org.open-fitness-framework</groupId>
   <artifactId>off-deploy-parent</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
   <packaging>pom</packaging>
 
   <name>OFF Deploy Parent</name>
@@ -51,7 +51,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <!-- Reproducible builds: fixed timestamp in archives. Updated on release. -->
-    <project.build.outputTimestamp>2026-12-11T00:00:00Z</project.build.outputTimestamp>
+    <project.build.outputTimestamp>2026-12-29T00:00:00Z</project.build.outputTimestamp>
 
     <!--
       Runtime dependencies. Declared here only; a module adds a library when the feature that
