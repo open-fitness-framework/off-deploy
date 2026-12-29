@@ -4,6 +4,8 @@ All notable changes to off-deploy, in the format of [Keep a Changelog](https://k
 
 Changes go under "Unreleased". `scripts/release/prepare.py` turns them into the release's section and adds the versions of the services. Steps an operator has to do by hand for the upgrade go under a heading "Manual steps" (third level) there.
 
+## [Unreleased]
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
