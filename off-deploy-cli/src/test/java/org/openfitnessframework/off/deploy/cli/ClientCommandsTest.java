@@ -220,6 +220,24 @@ class ClientCommandsTest {
     assertThat(run("check")).as(err::toString).isZero();
   }
 
+  // PROJ-4 AC-8 in the stack: the running token server has accounts.yaml mounted as a single file, so
+  // it sees a change only if the file itself stays
+
+  @Test
+  void aRunningTokenServerSeesAddedAndRemovedClients() throws Exception {
+    Files.writeString(
+        accountsFile(), Files.readString(accountsFile()) + "# a long comment ".repeat(40) + "\n");
+    // a hard link names the same file, as the container's mount does
+    Path mounted = Files.createLink(temp.resolve("mounted.yaml"), accountsFile());
+
+    assertThat(run("client", "add", "ci", "--roles", "ofe:submit")).as(err::toString).isZero();
+    assertThat(Accounts.read(mounted).find("ci")).isPresent();
+    assertThat(Files.readString(mounted)).doesNotContain("a long comment");
+
+    assertThat(run("client", "remove", "ci", "--yes")).as(err::toString).isZero();
+    assertThat(Accounts.read(mounted).find("ci").orElseThrow().removed()).isTrue();
+  }
+
   // PROJ-7 AC-17: the OFE's account is not the operator's to change
 
   @Test
