@@ -86,7 +86,7 @@ At the load from the spec:
 Built as planned: the README with ten steps from the installation to the decisions, then stop, remove and where to go on; four request files in `examples/quick-start`; the index and ten pages in `docs/guide`; the author part in `docs/check-packs.md`; guide addresses in the CLI's output; the documentation check; the README's commands as steps of the stack test.
 
 What the build added or decided on the way:
-- **Two of the four places no longer name the guide by themselves.** The token server's built-in header for `accounts.yaml` has no address, because the token module does not know the release. The CLI writes that file with its own header, which has the address.
+- **The token server's default header no longer mentions the guide.** The token server's built-in header for `accounts.yaml` has no address, because the token module does not know the release. The CLI writes that file with its own header, which has the address.
 - **Marks for names that are not off-deploy's.** A page lists them in a comment (`not-off-deploy: NAME`). A mark nobody needs fails the check, so the list cannot hide a later mistake.
 - **curl 7.76 or later.** The quick start uses `--fail-with-body`, so an error shows the service's answer. Some older distributions that Docker Engine 25 supports, such as Ubuntu 20.04 and Debian 11, ship an older curl; the README therefore lists the version as a requirement.
 - **One deadline for both reports.** Each job's state is fetched at least once, also when the first job used up the time, so the output never shows an outdated state.
