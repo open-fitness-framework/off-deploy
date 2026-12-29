@@ -19,6 +19,7 @@ import org.openfitnessframework.off.deploy.cli.folder.CoreRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.DockerHost;
 import org.openfitnessframework.off.deploy.cli.folder.Finding;
 import org.openfitnessframework.off.deploy.cli.folder.FolderTools;
+import org.openfitnessframework.off.deploy.cli.folder.Guide;
 import org.openfitnessframework.off.deploy.cli.folder.OfeRegistration;
 import org.openfitnessframework.off.deploy.cli.folder.ProcessRunner;
 import org.openfitnessframework.off.deploy.cli.folder.StackRegistration;
@@ -418,7 +419,8 @@ public final class Stack {
               + environment.url("ofe")
               + " cannot be reached from other machines.");
       out.println(
-          "Local mode: trust the certificates with off-deploy ca (see the operator guide).");
+          "Local mode: trust the certificates with off-deploy ca, see "
+              + folderTools.guide().address(Guide.Page.SETTINGS));
     }
     out.flush();
     return 0;

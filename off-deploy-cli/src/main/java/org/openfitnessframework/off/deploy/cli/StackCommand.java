@@ -309,7 +309,8 @@ abstract class StackCommand extends FolderCommand implements Callable<Integer> {
           kid,
           context.clock().instant(),
           context.tools().owners(),
-          FolderOptions.operator(context.environment()));
+          FolderOptions.operator(context.environment()),
+          context.tools().guide());
     } catch (IOException e) {
       return Finding.error(
           "FOLDER_NOT_WRITABLE",

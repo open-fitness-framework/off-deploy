@@ -7,6 +7,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.stream.Stream;
 
 /**
@@ -47,7 +48,13 @@ public final class ReleaseFolder {
       Path dir = work.resolve("oldfolder");
       DeploymentFolder folder =
           new DeploymentFolder(
-              TestTools.of(new FakeDocker(), new FakeOwners()), TestTools.random("release-folder"));
+              TestTools.of(
+                  Registry.load(),
+                  new FakeDocker(),
+                  new FakeOwners(),
+                  () -> OptionalInt.of(1),
+                  version),
+              TestTools.random("release-folder"));
       Report report =
           folder.setup(
               new DeploymentFolder.Options(

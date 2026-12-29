@@ -395,9 +395,11 @@ public final class DeploymentFolder {
         file,
         """
         # Accounts of the token server: who may get tokens for which service.
-        # Add accounts with off-deploy client add; see the operator guide.
+        # Add accounts with off-deploy client add. How:
+        # %s
         accounts: []
-        """,
+        """
+            .formatted(tools.guide().address(Guide.Page.CLIENTS)),
         operator);
     report.created(ACCOUNTS);
   }

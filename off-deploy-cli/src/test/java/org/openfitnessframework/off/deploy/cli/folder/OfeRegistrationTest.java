@@ -101,7 +101,7 @@ class OfeRegistrationTest {
 
   private void record(Path dir) throws IOException {
     String kid = Objects.requireNonNull(OfeSigningKey.kid(key(dir)));
-    IssuerRecord.write(dir, "https://ofe.localhost/", kid, NOW, owners, OPERATOR);
+    IssuerRecord.write(dir, "https://ofe.localhost/", kid, NOW, owners, OPERATOR, new Guide(""));
   }
 
   private static String withoutOfeAccount(String accounts) {
