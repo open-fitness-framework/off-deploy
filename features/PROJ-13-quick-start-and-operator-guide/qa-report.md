@@ -6,7 +6,7 @@
 ## Result
 **Production-ready:** Yes, once the stack test of the pull request is green
 - Acceptance criteria: 12 of 14 passed here; AC-2 and AC-6 need Docker and are decided by the stack test in CI
-- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (two found and fixed)
+- Bugs: Critical 0 · High 0 · Medium 0 · Low 0 open (three found and fixed)
 
 There is no Docker daemon in this environment. Steps 5 to 10 of the README ran against the real services (OFE 0.4.0 with check pack 0.1.1, OFC 0.1.1, OVA 0.1.0, the token server, Caddy, PostgreSQL) started without containers, with a stand-in for the `off-deploy` wrapper. Steps 1 to 4, stop and remove did not run here.
 
@@ -41,12 +41,14 @@ There is no Docker daemon in this environment. Steps 5 to 10 of the README ran a
 ## Bugs
 - **B-1 (Low), fixed:** when the first job used up the two minutes, the second job was shown in the state of its submission (`queued`). Each job's state is now fetched at least once.
 - **B-2 (Low), fixed:** the token example for a CI pipeline put the client secret on the command line. It now reads it from a file; the new command was run against the token server.
+- **B-3 (Medium), fixed:** found by the acceptance (F-1): page 9 called a program `ova` that the evaluator's image does not have, so a client id was not erased there. The command now calls the JAR in the image.
 
 ## Security
 - No open findings. The secret scan before each commit is clean.
 
 ## Not run
 - The commands of the guide pages on backup, restore, upgrade, going live and beyond the bundle were not executed. Their commands, options, settings and codes are checked against the release. The commands of page 8 (own trust policy) and the token request of page 3 were run.
+- The three `docker exec` commands of page 9 (deletion and erasure) were not run in a container, and the documentation check does not cover them, because it knows only `off-deploy`'s own commands. The evaluator's `pseudonymise --sub` was run from the released `ova-0.1.0.jar` against PostgreSQL and replaced the client id; the path of the JAR is the one in the image's Dockerfile. The two `ofc` commands were compared with the catalogue's documentation only.
 - The two walks by hand of the spec's prerequisites are for the human, before the release 0.1.0.
 
 ## Automated Tests

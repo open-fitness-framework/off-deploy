@@ -42,7 +42,7 @@ The catalogue then answers that the content was deleted, and refuses the same co
 
 ```sh
 docker exec my-stack-ofc-1 ofc publisher pseudonymise --sub <client id>
-docker exec my-stack-ova-1 ova pseudonymise --sub <client id>
+docker exec my-stack-ova-1 java -jar /opt/ova/ova.jar pseudonymise --sub <client id>
 ```
 
 Remove the client first, with `off-deploy client remove <client id> --yes`. The id stays in `accounts.yaml` as removed, so that nobody gets it again, and in your git history.
