@@ -49,6 +49,8 @@ off-deploy-token/               token server and token logic; no picocli, no Doc
 off-deploy-cli/                 operator commands; runnable JAR
   src/main/resources/bundle/    the Compose bundle: compose files, Caddyfile, settings template
 off-deploy-e2e/                 end-to-end tests against BASE_URL (not published)
+examples/quick-start/           the requests of the README's quick start (PROJ-13)
+docs/guide/                     operator guide, one page per task (PROJ-13)
 scripts/off-deploy              host wrapper: docker run of the pinned image, nothing else
 deploy/compose.test.yml         token server for CI (PROJ-2)
 Dockerfile                      the release image (PROJ-2)
@@ -63,7 +65,8 @@ Dockerfile                      the release image (PROJ-2)
 - **Host requirements stay Docker only.** The wrapper script does nothing but start the image; everything else happens in the container.
 - **Images are pinned by tag and digest** in the bundle; the release notes list each service's version.
 - Clock and randomness are injected, so that tests are deterministic.
-- No test reads `docs/` or `features/`, except `docs/guide` and `docs/check-packs.md` (PROJ-13).
+- No test reads `docs/` or `features/`, except `docs/guide` and `docs/check-packs.md` (PROJ-13). Tests also read `README.md`; CI treats these three as code (`docs.except` in `.factory/setup.json`).
+- **The guide names everything the release has** (PROJ-13): a new command or setting goes onto a page of `docs/guide` in the same pull request, or the check fails.
 
 ## Shared libraries
 
