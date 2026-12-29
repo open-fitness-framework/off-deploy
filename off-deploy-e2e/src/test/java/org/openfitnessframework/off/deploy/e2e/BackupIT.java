@@ -898,8 +898,8 @@ class BackupIT {
             List.of(
                 "bash",
                 "-c",
-                "cd \"$1\" && export PATH=\"$2:$PATH\" release=\"$3\" BASH_XTRACEFD=9"
-                    + " && exec bash -e -x -o pipefail \"$4\" 9>\"$5\"",
+                "cd \"$1\" && exec 9>\"$5\" && export PATH=\"$2:$PATH\" release=\"$3\" BASH_XTRACEFD=9"
+                    + " && exec bash -e -x -o pipefail \"$4\"",
                 "readme",
                 folder.toString(),
                 bin.toString(),

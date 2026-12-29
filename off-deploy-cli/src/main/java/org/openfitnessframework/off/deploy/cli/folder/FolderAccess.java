@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.deploy.cli.folder;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -493,8 +494,8 @@ public final class FolderAccess {
   }
 
   /**
-   * Writes a file of the operator's (such as {@code accounts.yaml}) whole, keeping its mode and
-   * owner.
+   * Writes a file of the operator's (such as {@code packs.yaml}) whole, keeping its mode and owner.
+   * Not for {@code accounts.yaml}, see {@link #writeAccounts}.
    *
    * @param file the file; it exists
    * @param content the content
@@ -511,6 +512,46 @@ public final class FolderAccess {
       findings.add(WriteFailure.notWritable(file).finding());
       return false;
     }
+  }
+
+  /**
+   * Writes {@code accounts.yaml} into the existing file. The token server's container has it
+   * mounted as a single file: a file renamed into its place would stay invisible there until the
+   * container restarts. The caller holds the folder's lock. The new content goes over the old one
+   * and only then the rest is cut off, so the file is never empty; if writing fails, the old
+   * content is put back.
+   *
+   * @param file the accounts file; it exists
+   * @param content the content
+   * @param findings receives an error
+   * @return whether the file was written
+   */
+  public boolean writeAccounts(Path file, byte[] content, List<Finding> findings) {
+    try {
+      byte[] before = Files.readAllBytes(file);
+      try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+        try {
+          overwrite(channel, content);
+        } catch (IOException e) {
+          overwrite(channel, before);
+          throw e;
+        }
+      }
+      return true;
+    } catch (IOException e) {
+      findings.add(WriteFailure.notWritable(file).finding());
+      return false;
+    }
+  }
+
+  private static void overwrite(FileChannel channel, byte[] content) throws IOException {
+    ByteBuffer buffer = ByteBuffer.wrap(content);
+    channel.position(0);
+    while (buffer.hasRemaining()) {
+      channel.write(buffer);
+    }
+    channel.truncate(content.length);
+    channel.force(true);
   }
 
   /**

@@ -162,7 +162,7 @@ public final class ReservedAccount {
       }
       if (addAccount) {
         Account account = new Account(ID, null, List.of(Role.OFC_PUBLISH), null, false);
-        if (!access.writeOperatorFile(accountsFile, accounts.with(account).content(), findings)) {
+        if (!access.writeAccounts(accountsFile, accounts.with(account).content(), findings)) {
           if (newHash) {
             access.writeSecret(hashesFile, hashes.content(), findings);
           }

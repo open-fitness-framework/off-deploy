@@ -6,11 +6,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * File owners for tests, which do not run as root: owners set here are remembered per file (inode,
- * so they survive a rename); any other file belongs to {@link #DEFAULT}.
+ * File owners for tests, which do not run as root: owners set here are remembered per file (inode
+ * and creation time, so they survive a rename, but a new file with a reused inode has none); any
+ * other file belongs to {@link #DEFAULT}.
  */
 public final class FakeOwners implements FileOwners {
 
@@ -26,12 +28,13 @@ public final class FakeOwners implements FileOwners {
   public FakeOwners() {}
 
   private static Object key(Path path) throws IOException {
-    Object key =
-        Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
+    BasicFileAttributes attributes =
+        Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    Object key = attributes.fileKey();
     if (key == null) {
       throw new IOException("no file key");
     }
-    return key;
+    return List.of(key, attributes.creationTime());
   }
 
   @Override

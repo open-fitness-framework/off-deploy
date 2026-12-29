@@ -47,7 +47,7 @@ off-deploy client remove ci-roads --yes
 
 - **A new secret** replaces the old one at once. Tokens the client already has stay valid until they expire, at most 15 minutes.
 - **A removed client** gets no new token. Its id stays in `accounts.yaml` and can never be used again (`CLIENT_ID_RETIRED`), because the services keep ids for good. Its reports and other entries stay.
-- **Other roles:** edit the client's `roles` in `accounts.yaml` and run `off-deploy check`. The token server reads the file by itself.
+- **Other roles:** edit the client's `roles` in `accounts.yaml` and run `off-deploy check`. The token server reads the file by itself if your editor writes into it, as `nano` does. If the file was replaced, as `git pull` and some editors do, restart the token server: `docker restart my-stack-token-server-1`, with your `STACK_NAME` in place of `my-stack`.
 
 If a secret leaked, give the client a new one. Then see what it did: `off-deploy logs token-server` names the client of every token.
 

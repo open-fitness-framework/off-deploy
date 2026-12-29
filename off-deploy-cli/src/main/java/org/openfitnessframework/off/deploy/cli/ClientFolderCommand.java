@@ -123,7 +123,7 @@ abstract class ClientFolderCommand extends FolderCommand {
       return false;
     }
     if (accounts != null
-        && !access.writeOperatorFile(
+        && !access.writeAccounts(
             Objects.requireNonNull(accountsFile), accounts.content(), findings)) {
       access.writeSecret(secretsPath, before.content(), findings);
       return false;
