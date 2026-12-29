@@ -18,7 +18,7 @@ Next free ID: PROJ-20
 | PROJ-10 | Backup and restore with restic | Product | Done | [PROJ-10-backup-and-restore](PROJ-10-backup-and-restore/) |
 | PROJ-11 | Upgrade and rollback of a stack, compatibility of deployment folders | Product | Done | [PROJ-11-upgrade-and-rollback](PROJ-11-upgrade-and-rollback/) |
 | PROJ-12 | Stack end-to-end test in CI (the quick start in local mode) | Product | Done | [PROJ-12-quick-start-end-to-end](PROJ-12-quick-start-end-to-end/) |
-| PROJ-13 | Quick start and operator guide | Product | Planned | [PROJ-13-quick-start-and-operator-guide](PROJ-13-quick-start-and-operator-guide/) |
+| PROJ-13 | Quick start and operator guide | Product | Done | [PROJ-13-quick-start-and-operator-guide](PROJ-13-quick-start-and-operator-guide/) |
 | PROJ-14 | Native secrets-store source (Infisical) for operator-provided secrets | Product | Roadmap | |
 | PROJ-15 | Rotation of the OFE's issuer key through the CLI | Product | Roadmap | |
 | PROJ-16 | Check packs from private GitHub repositories | Product | Roadmap | |
