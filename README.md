@@ -20,26 +20,39 @@ You start a stack in local mode, let it check two small road networks, and ask w
 
 ### What you need
 
+All commands run on the Linux host itself. If it is a server, log in there first, e.g. with `ssh`; they do not work in a terminal on Windows or macOS. You need:
+
 - a Linux server or PC with an amd64 (x86-64) processor, best with 8 GB of memory, 4 CPUs and 40 GB of free disk;
-- [Docker Engine](https://docs.docker.com/engine/install/) 25.0 or later, and a user who may use it (`docker version` shows a server version). The host needs no Compose plugin: `off-deploy` brings its own;
-- `curl` 7.76 or later (`curl --version`), and `sudo`;
+- [Docker Engine](https://docs.docker.com/engine/install/) 25.0 or later, and a user who may use it. On a current Ubuntu, `sudo apt install docker.io` is enough. If you do not work as `root`, run `sudo usermod -aG docker "$USER"` and log in again; members of the group `docker` have the rights of `root`. The host needs no Compose plugin: `off-deploy` brings its own;
+- `curl` 7.76 or later, and `sudo`;
 - outgoing HTTPS to GitHub and its container registry.
 
-Use one `bash` or `sh` shell for all steps. If you go on in a new one, change to the folder `my-stack`, run `umask 077` and set `release` again as in step 1.
+Check it:
+
+```sh
+uname -sm
+docker version --format '{{.Server.Version}}'
+curl --version | head -n 1
+```
+
+You should see `Linux x86_64` and the two versions.
+
+Use one `bash` or `sh` shell for all steps. If you go on in a new one, change to the folder `~/off-trial/my-stack`, run `umask 077` and set `release` again as in step 1.
 
 ### 1. Install the command
 
-The only file to install is the command `off-deploy`, a small script; everything else is in the image it starts.
+The only file to install is the command `off-deploy`, a small script; everything else is in the image it starts. The quick start gets a folder of its own, `off-trial`.
 
 ```sh
+mkdir -p ~/off-trial && cd ~/off-trial
 release=0.1.0
 url=https://github.com/open-fitness-framework/off-deploy/releases/download/v$release
-curl -fsSLO "$url/off-deploy" && curl -fsSLO "$url/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS
-sudo install -m 0755 off-deploy /usr/local/bin/off-deploy
+curl -fsSLO "$url/off-deploy" && curl -fsSLO "$url/SHA256SUMS" &&
+  sha256sum --check --ignore-missing SHA256SUMS &&
+  sudo install -m 0755 off-deploy /usr/local/bin/off-deploy
 ```
 
-You should see `off-deploy: OK`. If the file is not found, look at the [releases](https://github.com/open-fitness-framework/off-deploy/releases) for one that exists. More: [Upgrade and roll back](docs/guide/upgrade-and-rollback.md).
+You should see `off-deploy: OK`. After an error nothing is installed. If the file is not found, look at the [releases](https://github.com/open-fitness-framework/off-deploy/releases) for one that exists. More: [Upgrade and roll back](docs/guide/upgrade-and-rollback.md).
 
 The image is built, tested and attested by this repository's release workflow. You can check that with the [GitHub CLI](https://cli.github.com/); the quick start does not need it:
 
@@ -111,19 +124,19 @@ done
 wc -c ../quick-start/*.token
 ```
 
-You should see the size of the two token files, some hundred bytes each and not 0. If you repeat the step, `CLIENT_ID_EXISTS` is no problem: the client gets a new secret. The tokens are valid for 15 minutes; repeat the step when a later one answers `401`. More: [Clients and tokens](docs/guide/clients-and-tokens.md).
+You should see the size of the two token files, some hundred bytes each. With 0 there is no token: the message of `curl` above says why, and the next steps cannot work. If you repeat the step, `CLIENT_ID_EXISTS` is no problem: the client gets a new secret. The tokens are valid for 15 minutes; repeat the step when a later one answers `401`. More: [Clients and tokens](docs/guide/clients-and-tokens.md).
 
 ### 7. Submit the two jobs
 
 ```sh
 for network in valid dangling-node; do
   curl -K ../quick-start/curl.conf -H @../quick-start/ofe.token -H 'Content-Type: application/json' \
-    -d "@../quick-start/job-$network.json" -o "../quick-start/$network.job" https://ofe.localhost/v1/jobs
-  echo "$network: submitted"
+    -d "@../quick-start/job-$network.json" -o "../quick-start/$network.job" https://ofe.localhost/v1/jobs &&
+    echo "$network: submitted"
 done
 ```
 
-You should see `submitted` twice and no error. The engine downloads the road networks from the check pack's repository and checks them. After an error, the file `../quick-start/valid.job` has the engine's answer. More: [Watch and troubleshoot](docs/guide/troubleshooting.md#a-job-fails).
+You should see `submitted` twice. The engine downloads the road networks from the check pack's repository and checks them. After an error, the file `../quick-start/valid.job` has the engine's answer. More: [Watch and troubleshoot](docs/guide/troubleshooting.md#a-job-fails).
 
 ### 8. Wait for the reports
 
@@ -158,7 +171,7 @@ curl -K ../quick-start/curl.conf \
 echo
 ```
 
-You should see a JSON document that lists the report under `items`, with its issuer and the results of the checks. Reading the catalogue needs no token. To browse it at `https://ofc.localhost/` on this machine, see [local mode](docs/guide/settings.md#local-mode).
+You should see a JSON document that lists the report under `items`, with its issuer and, under `statements`, what was checked. The results are in the report itself, a signed document at the address in `href`. Reading the catalogue needs no token. To browse it at `https://ofc.localhost/` on this machine, see [local mode](docs/guide/settings.md#local-mode).
 
 ### 10. Ask for the decisions
 
@@ -201,7 +214,7 @@ docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.projec
   cd .. && sudo rm -rf my-stack quick-start
 ```
 
-You should see the names of the removed volumes. It needs `sudo`, because the secrets belong to the services' user. The images and the command `off-deploy` stay. If Docker says that a volume is in use, stop the stack first. More: [Settings and the deployment folder](docs/guide/settings.md).
+You should see the names of the removed volumes. It needs `sudo`, because the secrets belong to the services' user. The images, the command `off-deploy` and the folder `off-trial` with the two downloads stay. If Docker says that a volume is in use, stop the stack first. More: [Settings and the deployment folder](docs/guide/settings.md).
 
 ### Where to go on
 

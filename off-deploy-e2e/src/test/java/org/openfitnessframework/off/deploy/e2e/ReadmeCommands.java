@@ -38,7 +38,11 @@ final class ReadmeCommands {
 
   /** The steps no test runs; the documentation check knows their names and options. */
   static final List<String> NOT_RUN =
-      List.of("1. Install the command", "2. Create the deployment folder", "3. Start the stack");
+      List.of(
+          "What you need",
+          "1. Install the command",
+          "2. Create the deployment folder",
+          "3. Start the stack");
 
   private static final String EXAMPLES = "examples=";
   private static final String EXAMPLES_ADDRESS =

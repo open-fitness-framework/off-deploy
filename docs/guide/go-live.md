@@ -22,9 +22,19 @@ Add four records that point at the host, here for the domain `off.example.org`:
 | `ova.off.example.org` | evaluator |
 | `auth.off.example.org` | token server |
 
-<!-- not-off-deploy: AAAA -->
+<!-- not-off-deploy: AAAA, FIT, NOT_FIT -->
 
 Use `A` records with the IPv4 address. Add `AAAA` records only if the host answers on that IPv6 address. For other names, set `OFE_HOST`, `OFC_HOST`, `OVA_HOST` or `AUTH_HOST` before the first start.
+
+Check on the host that it finds all four names itself, because the services and your test below use them there:
+
+```sh
+for name in ofe ofc ova auth; do
+  echo "$name: $(getent ahostsv4 "$name.off.example.org" | head -n 1)"
+done
+```
+
+You should see the host's address after each name. If one is missing although the record exists, the host may remember an earlier "not found", for up to an hour or so. Wait, or clear it with `resolvectl flush-caches` where the host uses `systemd-resolved`, as Ubuntu does.
 
 ## Open the ports
 
@@ -58,7 +68,56 @@ off-deploy up
 off-deploy status
 ```
 
-Then [add your clients](clients-and-tokens.md) and [put the folder into git](settings.md#put-the-folder-into-git).
+Then [install your check packs](check-packs.md), [add your clients](clients-and-tokens.md) and [put the folder into git](settings.md#put-the-folder-into-git).
+
+## Try it with a test job
+
+This sends the two jobs of the quick start to your stack, over its public names. Everyone who reads the catalogue sees the two reports, and they stay there. If you do not want that, try it first with a stack under another domain that you remove afterwards, e.g. `off-test.example.org`.
+
+Install the check pack as in [step 4 of the quick start](../../README.md#4-install-the-check-pack). Then, in the deployment folder, with your release and your domain:
+
+```sh
+release=X.Y.Z
+domain=off.example.org
+umask 077
+mkdir -p ../quick-start
+examples=https://raw.githubusercontent.com/open-fitness-framework/off-deploy/v$release/examples/quick-start
+for request in job-valid job-dangling-node decision-valid decision-dangling-node; do
+  curl -fsSL -o "../quick-start/$request.json" "$examples/$request.json"
+done
+printf '%s\n' silent show-error fail-with-body > ../quick-start/curl.conf
+off-deploy client add quick-start --roles ofe:submit,ova:evaluate > ../quick-start/client.txt ||
+  off-deploy client secret quick-start > ../quick-start/client.txt
+sed -n '$s/^/client_secret=/p' ../quick-start/client.txt > ../quick-start/client-secret
+for service in ofe ova; do
+  curl -K ../quick-start/curl.conf -d grant_type=client_credentials -d client_id=quick-start \
+    -d "audience=$service" -d @../quick-start/client-secret "https://auth.$domain/token" |
+    sed -n 's/.*"access_token":"\([^"]*\)".*/Authorization: Bearer \1/p' > "../quick-start/$service.token"
+done
+for network in valid dangling-node; do
+  curl -K ../quick-start/curl.conf -H @../quick-start/ofe.token -H 'Content-Type: application/json' \
+    -d "@../quick-start/job-$network.json" -o "../quick-start/$network.job" "https://ofe.$domain/v1/jobs" &&
+    echo "$network: submitted"
+done
+```
+
+You should see `submitted` twice. Wait for the reports with the command of [step 8](../../README.md#8-wait-for-the-reports); it works here unchanged. Then ask for the decisions:
+
+```sh
+for network in valid dangling-node; do
+  curl -K ../quick-start/curl.conf -H @../quick-start/ova.token -H 'Content-Type: application/json' \
+    -d "@../quick-start/decision-$network.json" -o "../quick-start/$network.decision" \
+    "https://ova.$domain/v1/evaluations:build"
+  echo "$network: $(grep -Eo '"result":"[A-Z_]+"' "../quick-start/$network.decision")"
+done
+```
+
+You should see `FIT` for `valid` and `NOT_FIT` for `dangling-node`. Afterwards remove the client and the files:
+
+```sh
+off-deploy client remove quick-start --yes
+rm -r ../quick-start
+```
 
 ## While DNS is not ready
 
