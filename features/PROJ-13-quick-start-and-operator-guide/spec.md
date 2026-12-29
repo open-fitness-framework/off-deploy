@@ -2,16 +2,17 @@
 
 **Status:** Planned
 **Created:** 2026-12-28
+**Revised:** 2026-12-29 (AC-1: the host needs no Compose plugin; the rehearsal image of the walks; dependencies merged)
 
 ## Dependencies
 - PROJ-4 to PROJ-9 (Token server, deployment folder, stack, local mode, check packs): everything the quick start uses — merged
 - PROJ-10 (Backup and restore): guide page 5 — merged
-- PROJ-11 (Upgrade and rollback): guide page 6 — planned, must be merged first
-- PROJ-12 (Quick start end to end in CI): the stand-ins and the example road networks in the stack test — planned, must be merged first
+- PROJ-11 (Upgrade and rollback): guide page 6 — merged
+- PROJ-12 (Quick start end to end in CI): the stand-ins and the example road networks in the stack test — merged
 - `open-fitness-framework/off-checks-inspire-tn` 0.1.1: the check pack, and its public example road networks — released
 
 ## Prerequisites (human)
-Needed before the release 0.1.0, not for building this feature. Both use a rehearsal image of the release (PROJ-19, AC-10) on a rented amd64 server with 8 GB RAM, if possible done by someone who does not know the project:
+Needed before the release 0.1.0, not for building this feature. Both use a rehearsal image of the release (PROJ-19, AC-10) on a rented amd64 server with 8 GB RAM, if possible done by someone who does not know the project. The GHCR package `off-deploy-rehearsal` is public for this; in the README's commands only the release and the image name are replaced:
 - [ ] **Local mode:** following only the README on a fresh server, both decisions are reached within 30 minutes, measured from the first command and including all downloads, with the real check pack and the public example data
 - [ ] **Domain mode:** following guide page 1 with a real domain, the four host names have trusted certificates; from another machine a report verifies with the issuer's public keys, and only the ports 80 and 443 of the stack are reachable
 - [ ] What was unclear or wrong is corrected in the text, and the time and the result of both are noted in the issue of this feature
@@ -36,7 +37,7 @@ Needed before the release 0.1.0, not for building this feature. Both use a rehea
 ## Acceptance Criteria
 
 **Quick start (README)**
-- [ ] AC-1: Given a Linux amd64 server with Docker, the Compose plugin and curl, then the README lists these requirements and the commands from installing the host wrapper to the OVA's decisions for the two example road networks `valid` and `dangling-node`, in local mode, without editing a file. The steps are the PRD's: set up, install the check pack, add a client and get a token from the client-credentials endpoint, submit a job, see the report in the OFC, ask the OVA.
+- [ ] AC-1: Given a Linux amd64 server with Docker Engine 25.0 or later and curl, then the README lists these requirements, says that the host needs no Compose plugin, and has the commands from installing the host wrapper to the OVA's decisions for the two example road networks `valid` and `dangling-node`, in local mode, without editing a file. The steps are the PRD's: set up, install the check pack, add a client and get a token from the client-credentials endpoint, submit a job, see the report in the OFC, ask the OVA.
 - [ ] AC-2: Given the commands as they stand in the README, when the stack test runs them in their order on its running stack, from installing the check pack to the decisions, then every command exits 0, and the last ones show `FIT` for `valid` and `NOT_FIT` for `dangling-node`. The test replaces only the release, the ports, the source of the check pack and the address of the example data. It does not run the commands before that (installing the host wrapper, `setup`, `up`); AC-12 checks their names and options.
 - [ ] AC-3: Given the request files the quick start uses, then they are in the repository under `examples/quick-start`, the README downloads them from the tag of its release, and the stack test sends exactly these files, apart from the addresses it has to replace.
 - [ ] AC-4: Given a step of the quick start, then the README says below its commands what the operator should see, and links the guide page that helps when it looks different.
