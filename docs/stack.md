@@ -35,7 +35,7 @@
 ## Conventions
 
 **Coordinates and packages**
-- groupId `org.open-fitness-framework`; artifactIds `off-deploy-parent`, `off-deploy-token`, `off-deploy-cli`, `off-deploy-e2e`. Nothing is published to Maven Central. Version `0.1.0-SNAPSHOT` until the first release.
+- groupId `org.open-fitness-framework`; artifactIds `off-deploy-parent`, `off-deploy-token`, `off-deploy-cli`, `off-deploy-e2e`. Nothing is published to Maven Central. Between releases `main` has the next `-SNAPSHOT` version.
 - Base package `org.openfitnessframework.off.deploy`:
   - `…deploy.token` (`off-deploy-token`): accounts, client secrets, token minting, keys and rotation, JWKS, the Javalin routes of the token server, health and metrics;
   - `…deploy.cli` (`off-deploy-cli`): picocli commands, the deployment folder (release reference, settings, check-pack list), the Compose bundle and calls to `docker compose`; builds the runnable JAR.

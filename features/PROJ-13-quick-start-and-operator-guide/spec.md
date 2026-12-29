@@ -13,9 +13,9 @@
 
 ## Prerequisites (human)
 Needed before the release 0.1.0, not for building this feature. Both use a rehearsal image of the release (PROJ-19, AC-10) on a rented amd64 server with 8 GB RAM, if possible done by someone who does not know the project. The GHCR package `off-deploy-rehearsal` is public for this; in the README's commands only the release and the image name are replaced:
-- [ ] **Local mode:** following only the README on a fresh server, both decisions are reached within 30 minutes, measured from the first command and including all downloads, with the real check pack and the public example data
-- [ ] **Domain mode:** following guide page 1 with a real domain, the four host names have trusted certificates; from another machine a report verifies with the issuer's public keys, and only the ports 80 and 443 of the stack are reachable
-- [ ] What was unclear or wrong is corrected in the text, and the time and the result of both are noted in the issue of this feature
+- [x] **Local mode:** following only the README on a fresh server, both decisions are reached within 30 minutes, measured from the first command and including all downloads, with the real check pack and the public example data. Done on 2026-12-29 in about 20 minutes, by the maintainer; the README alone was not enough, some steps needed help ([results](https://github.com/open-fitness-framework/off-deploy/issues/63#issuecomment-8190484863))
+- [x] **Domain mode:** following guide page 1 with a real domain, the four host names have trusted certificates; from another machine a report verifies with the issuer's public keys, and only the ports 80 and 443 of the stack are reachable. Done on 2026-12-29 ([results](https://github.com/open-fitness-framework/off-deploy/issues/63#issuecomment-8190484863))
+- [x] What was unclear or wrong is corrected in the text (#66), and the time and the result of both are noted in the issue of this feature (#63)
 
 ## User Stories
 - As someone evaluating OFF I want to get from an empty server to a first fitness decision by copying commands, so that I can judge OFF in half an hour
