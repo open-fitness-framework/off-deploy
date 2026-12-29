@@ -136,6 +136,8 @@ git commit -m "Deployment folder of our stack"
 
 To bring a change from git to the host, pull it there, then run `off-deploy check` and `off-deploy up`. If the change is a new release in `OFF_DEPLOY_IMAGE`, run `off-deploy upgrade` instead.
 
+**If `accounts.yaml` changed, also restart the token server:** `docker restart my-stack-token-server-1`, with your `STACK_NAME` in place of `my-stack`. `git pull` replaces the file, and the running token server keeps the old one; `off-deploy up` does not change that. Until the restart, a client you removed or gave fewer roles still gets tokens as before.
+
 If a secret ever got into git, removing the file does not help: replace the secret.
 
 ## The files in secrets
