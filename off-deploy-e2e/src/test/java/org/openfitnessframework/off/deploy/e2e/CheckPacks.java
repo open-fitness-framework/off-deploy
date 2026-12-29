@@ -95,18 +95,24 @@ final class CheckPacks {
     Map<String, byte[]> networks = new LinkedHashMap<>();
     for (Map.Entry<String, String> network : ROAD_NETWORKS.entrySet()) {
       networks.put(
-          network.getKey(),
-          download(
-              "https://raw.githubusercontent.com/"
-                  + INSPIRE_NAME
-                  + "/v"
-                  + VERSION
-                  + "/src/test/resources/fixtures/e2e/"
-                  + network.getKey()
-                  + "/road-network.gml",
-              network.getValue()));
+          network.getKey(), download(roadNetworkAddress(network.getKey()), network.getValue()));
     }
     return networks;
+  }
+
+  /** Where an example road network is in the pack's repository, at the release's tag. */
+  static String roadNetworkAddress(String network) {
+    return "https://raw.githubusercontent.com/"
+        + INSPIRE_NAME
+        + "/v"
+        + VERSION
+        + "/src/test/resources/fixtures/e2e/"
+        + network
+        + "/road-network.gml";
+  }
+
+  static String roadNetworkSha256(String network) {
+    return Objects.requireNonNull(ROAD_NETWORKS.get(network));
   }
 
   private static byte[] download(String url, String sha256) throws Exception {

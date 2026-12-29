@@ -2,6 +2,9 @@
   "language": "en",
   "install": "./mvnw -B -q -DskipTests -DskipITs install",
   "preview": false,
+  "docs": {
+    "except": ["README.md", "docs/guide/**", "docs/check-packs.md"]
+  },
   "checks": {
     "format": "./mvnw -B -q spotless:check",
     "verify": "./mvnw -B verify",

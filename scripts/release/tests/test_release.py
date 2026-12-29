@@ -47,6 +47,13 @@ class BundleImages(unittest.TestCase):
         self.assertLessEqual(set(bundle_images.NAMES), set(found))
 
 
+class Readme(unittest.TestCase):
+    def test_the_readme_names_the_release_in_one_place(self):  # PROJ-13, AC-7
+        text = (Path(__file__).resolve().parents[3] / "README.md").read_text(encoding="utf-8")
+        changed = prepare.with_readme_release(text, "9.8.7")
+        self.assertEqual([line for line in changed.splitlines() if "9.8.7" in line], ["release=9.8.7"])
+
+
 class Versions(unittest.TestCase):
     def test_previous_release(self):
         tags = ["v0.1.0", "v0.1.3", "v0.2.0", "v0.10.0", "v0.2.1-rc.1", "vnext"]

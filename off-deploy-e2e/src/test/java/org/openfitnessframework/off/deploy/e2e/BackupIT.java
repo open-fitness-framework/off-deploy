@@ -14,6 +14,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -30,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -41,13 +44,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The quick start from an empty folder to a fitness decision (PROJ-12), then backup and restore of
- * that stack (PROJ-10), and upgrade and rollback of a second stack from the published release
- * (PROJ-11, PROJ-19), run with the host wrapper like an operator does: into the same stack, onto a
- * new host, where the decisions are repeated, with a folder and with an S3 store over TLS as
- * targets, and with 10,000 files. The release comes from {@link CheckPacks#image}, so that packs
- * are installed from the test's stand-in for GitHub. Needs the same environment as {@link StackIT};
- * skipped without {@code IMAGE}.
+ * The quick start from an empty folder to a fitness decision (PROJ-12), also with the README's own
+ * commands (PROJ-13), then backup and restore of that stack (PROJ-10), and upgrade and rollback of
+ * a second stack from the published release (PROJ-11, PROJ-19), run with the host wrapper like an
+ * operator does: into the same stack, onto a new host, where the decisions are repeated, with a
+ * folder and with an S3 store over TLS as targets, and with 10,000 files. The release comes from
+ * {@link CheckPacks#image}, so that packs are installed from the test's stand-in for GitHub. Needs
+ * the same environment as {@link StackIT}; skipped without {@code IMAGE}.
  *
  * <p>The tests run in order on one stack; each builds on the state the one before left.
  */
@@ -85,6 +88,9 @@ class BackupIT {
       Path.of("..").toAbsolutePath().normalize().resolve("scripts/off-deploy");
   private static final Path WORK = Path.of("target", "backup-e2e").toAbsolutePath();
   private static final Path TARGET = WORK.resolve("disk");
+
+  /** What the shell executed when it ran commands of the README. */
+  private static final Path README_TRACE = WORK.resolve("readme-trace.txt");
 
   /** Made for this run; neither may appear anywhere but in its secret file. */
   private static final String BACKUP_PASSWORD = "e2e-" + UUID.randomUUID();
@@ -652,7 +658,7 @@ class BackupIT {
     docker("rm", "--force", "--volumes", S3_CONTAINER);
     removeVolumes();
     asRoot(
-        "rm -rf /work/first /work/new-host /work/upgrade /work/disk"
+        "rm -rf /work/first /work/new-host /work/my-stack /work/quick-start /work/disk"
             + " /work/upgrade-disk /work/sample /work/store");
     docker("volume", "rm", "--force", STACK + "_ofc-blobs");
   }
@@ -710,7 +716,8 @@ class BackupIT {
         .contains("probe: done")
         .doesNotContain("is visible");
 
-    steps.timed("pack install", () -> ok("pack", "install", CheckPacks.INSPIRE));
+    // PROJ-13 AC-2: as the README has it
+    steps.timed("pack install", () -> readme(List.of(ReadmeCommands.INSTALL_PACK)));
     // AC-1
     Http published = artifact(new String(profile, StandardCharsets.UTF_8));
     assertThat(published.status()).as(published.body()).isEqualTo(200);
@@ -865,10 +872,80 @@ class BackupIT {
         answer.status(), answer.body(), result, notMet, sha256(report));
   }
 
-  // AC-5, AC-6, AC-8, AC-11, AC-12, AC-13
+  // PROJ-13
+
+  /**
+   * Runs commands of the README in the deployment folder as an operator does, in one shell that
+   * stops at the first failure. What the shell executes goes to a file of its own, so that the test
+   * can prove that no secret is in a command line.
+   */
+  private static Result readme(List<String> headings) throws Exception {
+    Path bin = Files.createDirectories(WORK.resolve("bin"));
+    Files.copy(WRAPPER, bin.resolve("off-deploy"), StandardCopyOption.REPLACE_EXISTING);
+    assertThat(bin.resolve("off-deploy").toFile().setExecutable(true)).isTrue();
+    String script = ReadmeCommands.read().script(headings);
+    if (headings.equals(ReadmeCommands.TO_THE_DECISIONS)) {
+      Path requests = WORK.resolve("requests");
+      ReadmeCommands.copyRequests(requests);
+      script = ReadmeCommands.withRequestsFrom(script, "file://" + requests);
+    }
+    Path file = WORK.resolve("readme.sh");
+    Files.writeString(file, script);
+    Result result =
+        exec(
+            null,
+            LIMIT,
+            List.of(
+                "bash",
+                "-c",
+                "cd \"$1\" && export PATH=\"$2:$PATH\" release=\"$3\" BASH_XTRACEFD=9"
+                    + " && exec bash -e -x -o pipefail \"$4\" 9>\"$5\"",
+                "readme",
+                folder.toString(),
+                bin.toString(),
+                OLDER,
+                file.toString(),
+                README_TRACE.toString()));
+    assertThat(result.code()).as(headings + ": " + result).isZero();
+    return result;
+  }
+
+  // PROJ-13 AC-2, AC-3, AC-5
 
   @Test
   @Order(2)
+  void theReadmeLeadsToBothDecisions() throws Exception {
+    Result result = readme(ReadmeCommands.TO_THE_DECISIONS);
+
+    assertThat(result.out())
+        .contains(
+            "valid: report published\n",
+            "dangling-node: report published\n",
+            "https://example.org/quick-start/valid")
+        .endsWith("valid: \"result\":\"FIT\"\ndangling-node: \"result\":\"NOT_FIT\"\n");
+    String shown = Files.readString(README_TRACE) + result.out() + result.err();
+    assertThat(shown).contains("grant_type=client_credentials");
+    Path files = folder.resolveSibling("quick-start");
+    for (String name : List.of("client-secret", "ofe.token", "ova.token")) {
+      String value = Files.readString(files.resolve(name)).strip().replaceFirst("^.*[= ]", "");
+      assertThat(value).as(name).hasSizeGreaterThan(20);
+      assertThat(shown.contains(value)).as(name + " is visible").isFalse();
+    }
+    assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(files)))
+        .isEqualTo("rwx------");
+    try (Stream<Path> made = Files.list(files)) {
+      for (Path file : made.toList()) {
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+            .as(file.toString())
+            .isEqualTo("rw-------");
+      }
+    }
+  }
+
+  // AC-5, AC-6, AC-8, AC-11, AC-12, AC-13
+
+  @Test
+  @Order(3)
   void aRunningStackIsBackedUpToAFolderOnTheHost() throws Exception {
     setEnv("BACKUP_TARGET", TARGET.toString());
     setEnv("BACKUP_SECRETS", "on");
@@ -897,7 +974,7 @@ class BackupIT {
   // AC-7, AC-12, AC-14, AC-15, AC-16
 
   @Test
-  @Order(3)
+  @Order(4)
   void aRestoreIntoTheSameStackBringsBackExactlyTheBackup() throws Exception {
     // AC-7: evidence is published all the time while the backup runs
     String publisher = token("publisher", "ofc");
@@ -955,7 +1032,7 @@ class BackupIT {
   // AC-17, AC-18; PROJ-12 AC-8, EC-6
 
   @Test
-  @Order(4)
+  @Order(5)
   void aRestoreOntoANewHostGivesTheSameStack() throws Exception {
     String issuer = Files.readString(folder.resolve("ofe-issuer.yaml"));
     String release = valueOf("OFF_DEPLOY_IMAGE");
@@ -1064,7 +1141,7 @@ class BackupIT {
   private static void startOnTheOlderRelease() throws Exception {
     ok("down");
     removeVolumes();
-    folder = WORK.resolve("upgrade");
+    folder = WORK.resolve("my-stack"); // the name in the README, whose last commands remove it
     target = Files.createDirectories(WORK.resolve("upgrade-disk"));
     ok("setup", "--image", REPOSITORY + ":" + older);
     setStack();
@@ -1101,7 +1178,7 @@ class BackupIT {
   }
 
   @Test
-  @Order(5)
+  @Order(6)
   void anUpgradeKeepsEverythingAndARollbackGoesBackToItsBackup() throws Exception {
     startOnTheOlderRelease();
     assertThat(running()).isEqualTo(older);
@@ -1223,7 +1300,7 @@ class BackupIT {
   // AC-22 (S3 over TLS), EC-6
 
   @Test
-  @Order(6)
+  @Order(7)
   void anS3StoreIsATargetToo() throws Exception {
     awaitFirstBackup();
     Path store = Files.createDirectories(WORK.resolve("store"));
@@ -1294,7 +1371,7 @@ class BackupIT {
   // AC-23
 
   @Test
-  @Order(7)
+  @Order(8)
   void tenThousandFilesAreBackedUpAndRestoredWithinTenMinutes() throws Exception {
     setEnv("BACKUP_TARGET", target.toString());
     up();
@@ -1328,5 +1405,42 @@ class BackupIT {
     assertThat(asRoot(sums)).isEqualTo(checksum);
     assertThat(backup).isLessThanOrEqualTo(LIMIT);
     assertThat(restore).isLessThanOrEqualTo(LIMIT);
+  }
+
+  // PROJ-13 AC-6
+
+  @Test
+  @Order(9)
+  void theReadmeRemovesTheStackWithoutATrace() throws Exception {
+    up();
+    assertThat(leftOfTheStack()).isNotEmpty();
+
+    readme(ReadmeCommands.REMOVAL);
+
+    assertThat(leftOfTheStack()).isEmpty();
+    assertThat(folder).doesNotExist();
+    assertThat(folder.resolveSibling("quick-start")).doesNotExist();
+  }
+
+  /** The containers, volumes and networks of the stack, by label and by name. */
+  private static List<String> leftOfTheStack() throws Exception {
+    List<String> left = new ArrayList<>();
+    for (String filter :
+        List.of("label=com.docker.compose.project=" + STACK, "name=^/?" + STACK + "[_-]")) {
+      for (List<String> list :
+          List.of(
+              List.of("ps", "--all", "--format", "container {{.Names}}"),
+              List.of("volume", "ls", "--format", "volume {{.Name}}"),
+              List.of("network", "ls", "--format", "network {{.Name}}"))) {
+        List<String> command = new ArrayList<>(list);
+        command.add("--filter");
+        command.add(filter);
+        dockerOk(command.toArray(String[]::new))
+            .lines()
+            .filter(line -> !line.isBlank() && !line.endsWith(" " + S3_CONTAINER))
+            .forEach(left::add);
+      }
+    }
+    return left;
   }
 }
