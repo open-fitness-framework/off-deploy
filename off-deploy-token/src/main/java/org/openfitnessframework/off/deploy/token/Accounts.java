@@ -27,7 +27,7 @@ public final class Accounts {
   public static final String DEFAULT_HEADER =
       """
       # Accounts of the token server: who may get tokens for which service.
-      # Add accounts with off-deploy client add; see the operator guide.
+      # Add accounts with off-deploy client add.
       """;
 
   private static final YAMLMapper MAPPER =

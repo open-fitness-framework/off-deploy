@@ -10,8 +10,10 @@ import java.util.Map;
  * @param docker the Docker Engine
  * @param owners reads and sets file owners
  * @param kernel the kernel settings
+ * @param guide the operator guide of the installed release
  */
-public record FolderTools(Registry registry, DockerHost docker, FileOwners owners, Kernel kernel) {
+public record FolderTools(
+    Registry registry, DockerHost docker, FileOwners owners, Kernel kernel, Guide guide) {
 
   /**
    * The real tools.
@@ -24,6 +26,7 @@ public record FolderTools(Registry registry, DockerHost docker, FileOwners owner
         Registry.load(),
         new DockerCli(ProcessRunner.system(), environment.get("HOSTNAME")),
         FileOwners.posix(),
-        Kernel.proc(Path.of("/proc/sys")));
+        Kernel.proc(Path.of("/proc/sys")),
+        Guide.of(environment));
   }
 }

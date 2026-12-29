@@ -106,6 +106,9 @@ class CompatibilityTest {
     }
     assertThat(Files.readString(target.resolve("env")))
         .contains("OFF_DEPLOY_IMAGE=" + FakeDocker.REPOSITORY + ":1.2.3@" + FakeDocker.DIGEST);
+    // PROJ-13 AC-11
+    assertThat(Files.readString(target.resolve("accounts.yaml")))
+        .contains(new Guide("1.2.3").address(Guide.Page.CLIENTS));
     // the format is today's: written again, only the release differs
     Path again = temp.resolve("again");
     ReleaseFolder.write("1.2.4", again);

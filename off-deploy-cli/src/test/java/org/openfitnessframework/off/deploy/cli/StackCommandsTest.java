@@ -347,6 +347,11 @@ class StackCommandsTest {
 
     String kid = OfeSigningKey.kid(key);
     assertThat(kid).startsWith("https://ofe.localhost:18443/#key-");
+    // PROJ-13 AC-11
+    assertThat(Files.readString(folder.resolve(IssuerRecord.FILE)))
+        .contains(
+            "\n# https://github.com/open-fitness-framework/off-deploy/blob/main/docs/guide/go-live.md\n");
+    assertThat(out.toString()).contains("/docs/guide/settings.md");
     IssuerRecord record = java.util.Objects.requireNonNull(IssuerRecord.read(folder));
     assertThat(record.issuer()).isEqualTo("https://ofe.localhost:18443/");
     assertThat(record.kid()).isEqualTo(kid);

@@ -105,6 +105,7 @@ public record IssuerRecord(String issuer, String kid, String recordedAt) {
    * @param now the time
    * @param owners sets the owner
    * @param operator the operator's uid and gid, or null to keep the writer's
+   * @param guide the operator guide the comment refers to
    * @throws IOException if it cannot be written or exists already
    */
   public static void write(
@@ -113,7 +114,8 @@ public record IssuerRecord(String issuer, String kid, String recordedAt) {
       String kid,
       Instant now,
       FileOwners owners,
-      FileOwners.@Nullable Owner operator)
+      FileOwners.@Nullable Owner operator,
+      Guide guide)
       throws IOException {
     String text =
         "# The OFE's issuer identity, recorded by off-deploy up when it first started the OFE.\n"
@@ -121,7 +123,9 @@ public record IssuerRecord(String issuer, String kid, String recordedAt) {
             + " reports\n"
             + "# issued under it stay verifiable only with this issuer and key. Keep it in git."
             + " Delete it\n"
-            + "# only if no report was issued under this issuer (see the operator guide).\n"
+            + "# only if no report was issued under this issuer. When that is safe:\n# "
+            + guide.address(Guide.Page.GO_LIVE)
+            + "\n"
             + "issuer: \""
             + issuer
             + "\"\n"

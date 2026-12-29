@@ -33,7 +33,22 @@ public final class TestTools {
    */
   public static FolderTools of(
       Registry registry, FakeDocker docker, FakeOwners owners, Kernel kernel) {
-    return new FolderTools(registry, docker, owners, kernel);
+    return of(registry, docker, owners, kernel, "");
+  }
+
+  /**
+   * Tools of a release.
+   *
+   * @param registry the registry
+   * @param docker the Docker fake
+   * @param owners the owners fake
+   * @param kernel the kernel
+   * @param version the version of the installed release
+   * @return the tools
+   */
+  public static FolderTools of(
+      Registry registry, FakeDocker docker, FakeOwners owners, Kernel kernel, String version) {
+    return new FolderTools(registry, docker, owners, kernel, new Guide(version));
   }
 
   /**
