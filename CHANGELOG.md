@@ -14,4 +14,5 @@ Changes go under "Unreleased". `scripts/release/prepare.py` turns them into the 
 - Check packs, installed with `off-deploy pack install` after a check of their origin.
 - Backups to a folder or an S3 store, on a schedule and with `off-deploy backup`, and `off-deploy restore`.
 - `off-deploy upgrade` and `off-deploy rollback`.
+- A quick start in the README from an empty server to the first fitness decisions, and an operator guide with one page per task (`docs/guide`).
 - `off-deploy version` shows the release and the commit it was built from.

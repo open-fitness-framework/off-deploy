@@ -1,34 +1,8 @@
 # Check packs
 
-A check pack is one release of a public GitHub repository. `off-deploy pack install` brings its checks to the OFE, its definitions to the OVA and its definitions and profiles to the OFC. This page tells operators how to use the commands and pack authors what a release needs.
+A check pack is one release of a public GitHub repository. `off-deploy pack install` brings its checks to the OFE, its definitions to the OVA and its definitions and profiles to the OFC. This page tells pack authors what a release needs. Operators find the commands, and what is checked before a pack runs, in the operator guide: [Check packs](guide/check-packs.md).
 
-## For operators
-
-```sh
-off-deploy pack install off-checks-inspire-tn@1.0.0
-off-deploy pack list
-off-deploy pack remove off-checks-inspire-tn --yes
-```
-
-- A name without an owner belongs to `open-fitness-framework`. Packs of other owners need their owner in `PACK_OWNERS` in `.env` first. **A pack's JAR is code that runs in your stack and is as trusted as the OFE's signing key.**
-- On a running stack, `install` and `remove` restart `ofe`, `runner` and `ova`; queued and running jobs end. If a service does not become ready, the previous packs are restored (`PACK_ROLLED_BACK`). With `--no-restart`, or while the stack is stopped, the next `off-deploy up` applies every waiting change at once.
-- `packs.yaml` records what is installed. Commit it. The folder `packs/` holds the files, stays out of git and is rebuilt from `packs.yaml` by `up`. Do not mark a pack as removed by editing the file; use `pack remove`, which keeps its definitions supported.
-- After a removal or replacement, the OVA keeps supporting the old definitions (`kept` in `packs.yaml`), so that earlier reports can still be evaluated. What was published to the OFC stays there.
-- The host needs outgoing HTTPS to `api.github.com`, `github.com`, `release-assets.githubusercontent.com` and `tuf-repo-cdn.sigstore.dev` while a pack is installed or rebuilt. No GitHub account is needed.
-- Each pack with a JAR needs memory in the runner: 662 MiB + (1 + number of packs with a JAR) × 918 MiB. Below that you get the warning `RUNNER_MEMORY_LOW` with the value to set.
-
-| Code | Meaning |
-|---|---|
-| `PACK_NAME_INVALID`, `PACK_VERSION_INVALID` | write `<name>@<version>` or `<owner>/<name>@<version>`, with an exact version |
-| `PACK_OWNER_NOT_ALLOWED` | the owner is not in `PACK_OWNERS` |
-| `PACK_NOT_FOUND` | no public release with the tag `v<version>` |
-| `PACK_NOT_ATTESTED`, `PACK_CHECKSUM_MISMATCH` | nobody can prove who built the release, or a file differs from what was attested. Do not use it |
-| `PACK_INVALID` | the descriptor, archive or a document breaks a rule below |
-| `PACK_NEEDS_NEWER_OFE` | the pack needs a later OFE than this off-deploy release has |
-| `PACK_PUBLISH_REFUSED`, `OFC_UNREACHABLE` | the OFC refused a document, or did not answer; nothing was restarted |
-| `PACK_ROLLED_BACK`, `PACK_ROLLBACK_FAILED` | a service did not become ready; the previous packs run again, or could not be restored either |
-| `PACKS_INVALID`, `PACK_CHANGED` | `packs.yaml` breaks a rule, or a release's files were replaced after it was installed |
-| `GITHUB_UNREACHABLE` | GitHub or Sigstore's trust root did not answer; nothing was changed |
+<!-- not-off-deploy: SHA256SUMS, PROFILE_AMBIGUOUS -->
 
 ## For pack authors
 

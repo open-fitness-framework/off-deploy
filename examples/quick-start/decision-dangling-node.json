@@ -1,0 +1,14 @@
+{
+  "subject": {
+    "assetId": "https://example.org/quick-start/dangling-node",
+    "representationId": "https://example.org/quick-start/dangling-node/gml",
+    "snapshotId": "https://example.org/quick-start/dangling-node/snapshots/1",
+    "digestKind": "content",
+    "digest": {
+      "algorithm": "sha-256",
+      "value": "2d2454a9d793c46d495290827e34323cc1ccef3c67c11e47484ec5df59c78c0b"
+    }
+  },
+  "purpose": "https://open-fitness-framework.org/purposes/national-road-routing",
+  "trust": "open"
+}

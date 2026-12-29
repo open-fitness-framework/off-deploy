@@ -1,0 +1,18 @@
+{
+  "format": "https://open-fitness-framework.org/ofe/order/v1",
+  "snapshot": {
+    "assetId": "https://example.org/quick-start/dangling-node",
+    "representationId": "https://example.org/quick-start/dangling-node/gml",
+    "snapshotId": "https://example.org/quick-start/dangling-node/snapshots/1",
+    "location": {
+      "url": "https://raw.githubusercontent.com/open-fitness-framework/off-checks-inspire-tn/v0.1.1/src/test/resources/fixtures/e2e/dangling-node/road-network.gml"
+    }
+  },
+  "profile": {
+    "id": "https://open-fitness-framework.org/profiles/inspire-tn-road-routing/1",
+    "digest": {
+      "algorithm": "sha-256",
+      "value": "b045bded8eb80895f0ca5ebebfffee9953d65f8a86e676c1ea11e92a54eb4df7"
+    }
+  }
+}
